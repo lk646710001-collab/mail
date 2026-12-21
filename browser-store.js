@@ -1,0 +1,114 @@
+import { publicState, transact, migrateState } from './domain.js';
+import { createSeed } from './seed.js';
+
+const databaseName = 'expert-mall-demo:' + new URL('.', import.meta.url).pathname;
+const storeName = 'demo';
+const stateKey = 'state';
+const changeKey = databaseName + ':changed';
+const listeners = new Set();
+let connection, latest, channel, watching = false;
+
+function database() {
+  if (connection) return connection;
+  connection = new Promise((resolve, reject) => {
+    const request = indexedDB.open(databaseName, 2);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(storeName)) {
+        request.result.createObjectStore(storeName).add(createSeed(), stateKey);
+        return;
+      }
+      const store = request.transaction.objectStore(storeName);
+      const read = store.get(stateKey);
+      read.onsuccess = () => {
+        if (!read.result) { request.transaction.abort(); return; }
+        try { store.put(migrateState(read.result), stateKey); }
+        catch { request.transaction.abort(); }
+      };
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { db.close(); connection = undefined; };
+      db.onclose = () => { connection = undefined; };
+      resolve(db);
+    };
+    request.onerror = () => reject(new Error('无法打开演示数据，请检查浏览器的网站存储权限。'));
+  }).catch(error => { connection = undefined; throw error; });
+  return connection;
+}
+
+async function access(action) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    // IndexedDB serializes writes to this store across tabs. Check the business
+    // rules inside that transaction so both tabs see the last committed balance.
+    const tx = db.transaction(storeName, action ? 'readwrite' : 'readonly');
+    const store = tx.objectStore(storeName);
+    const request = store.get(stateKey);
+    let outcome, failure;
+    request.onsuccess = () => {
+      try {
+        const current = request.result;
+        if (!current) throw new Error('浏览器中的演示存档无法读取，请重新打开工作台。');
+        outcome = action ? transact(current, action) : { state: current };
+        if (outcome.state !== current) store.put(outcome.state, stateKey);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    tx.onabort = () => reject(failure || new Error('浏览器未能完成本次数据读写，请检查可用空间及存储权限。'));
+    tx.oncomplete = () => resolve(outcome);
+  });
+}
+
+function deliver(state) {
+  if (latest && latest.version >= state.version) return;
+  latest = publicState(state);
+  for (const listener of listeners) listener(latest);
+}
+
+async function refresh() {
+  const { state } = await access();
+  deliver(state);
+}
+
+function watch() {
+  if (watching) return;
+  watching = true;
+  const sync = () => refresh().catch(() => { /* Recheck on the next notification or focus. */ });
+  try {
+    channel = new BroadcastChannel(changeKey);
+    channel.onmessage = sync;
+  } catch { /* The storage event also reaches other tabs. */ }
+  window.addEventListener('storage', event => { if (event.key === changeKey) sync(); });
+  window.addEventListener('pageshow', sync);
+  window.addEventListener('focus', sync);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sync();
+  });
+}
+
+export async function connect(listener) {
+  watch();
+  listeners.add(listener);
+  if (latest) listener(latest);
+  try {
+    await refresh();
+  } catch (error) {
+    listeners.delete(listener);
+    throw error;
+  }
+  return () => listeners.delete(listener);
+}
+
+export async function act(type, payload = {}) {
+  const { state, result } = await access({ ...payload, type });
+  // Only announce a change after the transaction has committed to disk.
+  deliver(state);
+  if (channel) channel.postMessage(state.version);
+  else {
+    try { localStorage.setItem(changeKey, String(state.version)); }
+    catch { /* Foreground tabs refresh even when localStorage is unavailable. */ }
+  }
+  return result;
+}

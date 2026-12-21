@@ -1,0 +1,619 @@
+import { connect, act, esc, icon } from './shared.js';
+import { ShopBrowse, buyingSku, canBuy } from './shop-browse.js';
+
+const app = document.querySelector('#shop');
+const e = (value) => esc(String(value ?? ''));
+const ic = (name, size = 20) => icon(name, size);
+const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
+const date = (s) =>
+  s
+    ? new Date(s).toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+    : '';
+const money = (n) => `${fmt(n)} 免疫豆`;
+const kinds = {physical:'包邮实物',topup:'话费充值',video:'视频会员',redpacket:'红包兑换'};
+const orderStatus = {
+  pending_ship: '待发货',
+  shipped: '待收货',
+  completed: '已完成',
+  refunded: '已退款',
+  processing: '充值处理中',
+};
+const afterStatus = {
+  requested: '待审核',
+  awaiting_return: '待寄回',
+  returned: '商家待签收',
+  approved: '待退豆',
+  refunded: '已退豆',
+  rejected: '已驳回',
+  cancelled: '已撤销',
+};
+let state, busy = false;
+let cardVisible = '',
+  draft,
+  notifyTimer,
+  afterIntent = '';
+let picked = new Set();
+let initializedPicks = false;
+let orderFilter = '全部';
+let addressContext = '';
+const startKey = 'expert-mall:checkout';
+try {
+  draft = JSON.parse(sessionStorage.getItem(startKey));
+} catch {}
+const storeDraft = () => {
+  if (draft) sessionStorage.setItem(startKey, JSON.stringify(draft));
+  else sessionStorage.removeItem(startKey);
+};
+const route = () => (location.hash.slice(1).split('?')[0] || 'home').split('/').map(decodeURIComponent);
+const afterOrigin = () => new URLSearchParams(location.hash.split('?')[1]).get('from');
+const nav = (path) => {
+  if ((location.hash.slice(1) || 'home') === path) render();
+  else location.hash = path;
+};
+const routeButton = (to, label, cls = '') =>
+  `<button class="${cls}" data-to="${e(to)}">${label}</button>`;
+const cmd = (name, label, cls = '', attrs = '') =>
+  `<button class="${cls}" data-cmd="${name}" ${attrs}>${label}</button>`;
+const empty = (symbol, title, detail, button = '') =>
+  `<div class="empty">${ic(symbol, 31)}<h3>${e(title)}</h3><p class="sub">${e(detail)}</p>${button}</div>`;
+const price = (n) => `<span class="price"><strong>${fmt(n)}</strong><small>免疫豆</small></span>`;
+const header = (title, back = 'home') =>
+  `<header class="titlebar">${cmd('back', ic('chevron-left'), 'icon-btn', `aria-label="返回" data-fallback="${e(back)}"`)}<h1>${e(title)}</h1><span class="balance-space"></span></header>`;
+const kv = (label, value) => `<div class="kv"><span>${e(label)}</span><span>${value}</span></div>`;
+const link = (to, symbol, label, extra = '') =>
+  routeButton(
+    to,
+    `<span class="link-row">${ic(symbol, 18)}${e(label)}</span><span class="tiny-action">${extra}${ic('chevron-right', 16)}</span>`,
+    'list-row',
+  );
+const takebar = (markup) => `<div class="takebar">${markup}</div>`;
+const lineKey = i => i.skuId || JSON.stringify([i.productId, i.variant]);
+const sameSku = (a,b) => a.skuId && b.skuId ? a.skuId===b.skuId : a.productId===b.productId && a.variant===b.variant;
+const byId = (id) => state.products.find((p) => p.id === id);
+const byOrder = (id) => state.orders.find((o) => o.id === id);
+const byAfter = (id) => state.aftersales.find((a) => a.id === id);
+const mask = (s) => String(s || '').replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2');
+const uid = () =>
+  globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const disabled = (condition) => (condition ? 'disabled' : '');
+const field = (label, name, value = '', extra = '') =>
+  `<label class="field">${e(label)}<input name="${name}" value="${e(value)}" required ${extra}></label>`;
+function notice(text) {
+  document.querySelector('#notices').innerHTML = `<div class="toast">${e(text)}</div>`;
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => document.querySelector('#notices').replaceChildren(), 2900);
+}
+function bar(active) {
+  const count = state.cart.reduce((s, i) => s + i.qty, 0);
+  const tabs = [
+    ['home', 'store', '商城'],
+    ['categories', 'grid-2x2', '分类'],
+    ['cart', 'shopping-cart', '购物车'],
+    ['me', 'user-round', '我的'],
+  ];
+  return `<nav class="bottom-nav" aria-label="商城导航">${tabs.map(([id, symbol, label]) => routeButton(id, `${ic(symbol, 20)}<span>${label}</span>${id === 'cart' && count ? `<b class="badge">${count}</b>` : ''}`, id === active ? 'active' : '')).join('')}</nav>`;
+}
+function stepper(name, value, max, attrs = '', min = 1) {
+  return `<div class="quantity">${cmd(name, ic('minus', 13), '', `aria-label="减少数量" data-step="-1" ${attrs} ${disabled(value <= min)}`)}<span>${value}</span>${cmd(name, ic('plus', 13), '', `aria-label="增加数量" data-step="1" ${attrs} ${disabled(value >= max)}`)}</div>`;
+}
+function wallet() {
+  return `${header('我的免疫豆', 'me')}<div class="wallet-block"><span class="minor">可用免疫豆</span><br><b>${fmt(state.balance)}</b></div><div class="pad"><h2>收支明细</h2>${state.ledger.map((l) => `<div class="list-row"><div class="grow"><div class="label-name">${e(l.title)}</div><div class="sub">${e(date(l.createdAt))} · 余额 ${fmt(l.balance)}</div></div><strong class="${l.delta > 0 ? 'ledger-plus' : ''}">${l.delta > 0 ? '+' : ''}${fmt(l.delta)}</strong></div>`).join('')}</div>`;
+}
+function me() {
+  return `<div class="pad profile"><span class="avatar">林</span><div><h1>林晓</h1><p class="sub">专家说商城会员</p></div></div><div class="wallet-block row"><div><span class="minor">我的免疫豆</span><br><b>${fmt(state.balance)}</b></div>${routeButton('wallet', '收支明细 ' + ic('chevron-right', 14), 'tiny-action')}</div>
+  <section class="section"><div class="section-head"><h2>我的兑换</h2>${routeButton('orders', '全部订单 ' + ic('chevron-right', 14), 'tiny-action')}</div><div class="mini-grid">${[
+    ['待发货', 'package'],
+    ['待收货', 'truck'],
+    ['售后', 'rotate-ccw'],
+    ['历史订单', 'history'],
+  ]
+    .map(([f, i]) => cmd('my-filter', `${ic(i, 21)}${e(f)}`, '', `data-filter="${f}"`))
+    .join(
+      '',
+    )}</div></section><section class="section">${link('addresses', 'map-pin', '收货地址')}${link('afters?from=me', 'rotate-ccw', '我的售后')}<a href="/mail/index.html" class="list-row"><span class="link-row">${ic('layout-dashboard', 18)}演示工作台</span>${ic('chevron-right', 16)}</a></section>${bar('me')}`;
+}
+function cart() {
+  const groups = Object.keys(kinds)
+    .map((k) => [k, state.cart.filter((i) => byId(i.productId)?.subtype === k)])
+    .filter(([, v]) => v.length);
+  const selected = state.cart.filter((i) => picked.has(lineKey(i)));
+  const total = selected.reduce((s, i) => s + (buyingSku(byId(i.productId),i)?.price || 0) * i.qty, 0);
+  return `<div class="pad row"><h1>购物车</h1><span class="sub">${state.cart.reduce((s, i) => s + i.qty, 0)} 件商品</span></div>${
+    !groups.length
+      ? empty(
+          'shopping-cart',
+          '购物车还是空的',
+          '去挑选喜欢的商品，再一起兑换。',
+          routeButton('home', '去逛商城', 'primary'),
+        )
+      : groups
+          .map(
+            ([k, rows]) =>
+              `<section class="section"><h2 class="group-title">${ic(k === 'physical' ? 'package' : 'ticket', 17)}${kinds[k]}</h2>${rows
+                .map((i) => {
+                  const p = byId(i.productId), sku=buyingSku(p,i),
+                    attrs = `data-id="${e(p.id)}" data-v="${e(i.variant)}" data-sku="${e(i.skuId||'')}"`,
+                    on = picked.has(lineKey(i));
+                  return `<div class="cart-line">${cmd('pick', on ? ic('check', 12) : '', `tick ${on ? 'on' : ''}`, `${attrs} aria-label="选择${e(p.name)}" aria-pressed="${on}"`)}<img class="thumb" src="${e(sku?.image || p.image)}" alt=""><div class="grow">${routeButton(`product/${p.id}?sku=${encodeURIComponent(i.skuId||'')}`, e(p.name), 'label-name')}<div class="sub">${e(i.variant)}</div>${price(sku?.price || i.price)}${i.quoteKey && sku?.quoteKey !== i.quoteKey ? `<div class="minor danger-text">报价已更新 · 原 ${money(i.price)}</div>` : ''}${!canBuy(sku) || sku.stock < i.qty || i.qty < sku.minQty ? '<span class="danger-text minor">暂不可结算</span>' : ''}</div><div class="cart-tools">${stepper('cart-qty', i.qty, sku?.stock||0, attrs, sku?.minQty||1)}${cmd('remove', '移除', 'tiny-action', attrs)}</div></div>`;
+                })
+                .join('')}</section>`,
+          )
+          .join('') +
+        `<div class="pad row"><div><span class="minor">合计</span>${price(total)}</div>${cmd('checkout-cart', `去结算 (${selected.reduce((s, i) => s + i.qty, 0)})`, 'primary', disabled(!selected.length))}</div>`
+  }${bar('cart')}`;
+}
+function beginCheckout(items, fromCart, phone) {
+  const products = items.map((i) => byId(i.productId));
+  const skus = products.map((p,i)=>buyingSku(p,items[i]));
+  if (skus.some((s, i) => !canBuy(s) || s.stock < items[i].qty || items[i].qty<s.minQty))
+    return notice('商品库存或上架状态已变化，请调整后重试');
+  if (new Set(products.map((p) => p.subtype)).size > 1)
+    return notice('不同专区商品请分别勾选结算');
+  draft = {
+    requestId: uid(),
+    items: items.map((i,n) => ({productId:products[n].id,skuId:skus[n].id,variant:skus[n].variant,qty:i.qty,price:skus[n].price,quoteKey:skus[n].quoteKey})),
+    fromCart,
+    kind: products[0].kind,
+    addressId: state.addresses.find((a) => a.isDefault)?.id || state.addresses[0]?.id || '',
+    account: phone?.number || '',
+    accountConfirmed: !!phone?.confirmed,
+  };
+  storeDraft();
+  nav('checkout');
+}
+function addressText(a) {
+  if (!a) return '<span class="sub">请选择收货地址</span>';
+  return `<div class="label-name">${e(a.name)} <span class="minor">${e(mask(a.phone))}</span></div><div class="sub">${e(a.region)} ${e(a.detail)}</div>`;
+}
+function orderLine(i) {
+  const p = byId(i.productId), sku=buyingSku(p,i);
+  return `<div class="order-line"><img class="thumb" src="${e(i.image || sku?.image || p?.image)}" alt=""><div class="grow"><div class="label-name">${e(i.name || p?.name)}</div><p class="sub">${e(i.variant)}</p>${price(i.price)}</div><span class="minor">×${i.qty}</span></div>`;
+}
+const restricted = (a) => /新疆|西藏|香港|澳门|台湾/.test((a?.region || '') + (a?.detail || ''));
+function checkout() {
+  if (!draft?.items?.length)
+    return `${header('确认兑换')}${empty('shopping-bag', '暂无待结算商品', '先挑选商品再来确认。', routeButton('home', '去逛商城', 'primary'))}`;
+  const total = draft.items.reduce((s, i) => s + i.qty * i.price, 0);
+  const a = state.addresses.find((a) => a.id === draft.addressId);
+  const physical = draft.kind === 'physical',
+    recharge = draft.kind === 'recharge';
+  const stale = draft.items.some(i=>{const s=buyingSku(byId(i.productId),i);return s&&(s.price!==i.price||s.quoteKey!==i.quoteKey);});
+  const invalid = draft.items.some(
+    i => {const s=buyingSku(byId(i.productId),i);return !canBuy(s)||s.stock<i.qty||i.qty<s.minQty;},
+  );
+  const block = invalid
+    ? '商品库存或上架状态已变化，请重新选择商品。'
+    : physical && restricted(a)
+      ? '该地址暂不支持包邮，请更换收货地址。'
+      : physical && !a
+        ? '请先选择收货地址。'
+        : total > state.balance
+          ? `免疫豆不足，还差 ${fmt(total - state.balance)} 豆。`
+          : '';
+  return `${header('确认兑换', draft.fromCart ? 'cart' : 'home')}<section class="pad"><div class="section-head"><h2>${physical ? '收货信息' : recharge ? '充值账户' : '交付信息'}</h2></div>${physical ? cmd('checkout-address', `<div class="grow">${addressText(a)}</div>${ic('chevron-right', 17)}`, 'list-row') : recharge ? `${field('充值手机号', 'account', draft.account, 'inputmode="tel" maxlength="11" placeholder="请输入 11 位手机号"')}<label class="field checkbox"><input id="confirm-account" type="checkbox" ${draft.accountConfirmed ? 'checked' : ''}>已核对充值号码</label>` : '<p class="sub">兑换成功后，可在本单详情中查看卡密。</p>'}</section>
+  <section class="section"><h2>兑换清单</h2>${draft.items.map(orderLine).join('')}</section><section class="section"><h2>免疫豆明细</h2>${kv('商品合计', money(total))}${physical ? kv('配送费', restricted(a) ? '该地址暂不可兑' : '包邮') : ''}${kv('当前余额', money(state.balance))}${total <= state.balance ? kv('预计兑换后余额', money(state.balance - total)) : ''}</section>
+  <div class="pad">${block ? `<p class="notice warning">${e(block)}</p>` : ''}${stale ? '<p class="notice warning">商品豆价已更新，请重新报价后确认。</p>' : ''}</div>
+  ${takebar(`<div class="amount"><span>应付</span><b>${money(total)}</b></div>${stale ? cmd('requote', '更新报价', 'primary') : cmd('submit-order', busy ? '提交中…' : '确认兑换', 'primary', disabled(busy || !!block))}`)}`;
+}
+function addresses(editId = null) {
+  if (editId !== null) {
+    const a = state.addresses.find((i) => i.id === editId) || {};
+    return `${header(a.id ? '编辑地址' : '新增地址', 'addresses')}<form class="pad" id="address-save" data-id="${e(a.id || '')}">${field('收货人', 'name', a.name, 'autocomplete="name" maxlength="30"')}${field('手机号', 'phone', a.phone, 'type="tel" inputmode="tel" pattern="[0-9]{11}" maxlength="11"')}${field('所在地区', 'region', a.region, 'placeholder="省 / 市 / 区县" maxlength="80"')}${field('详细地址', 'detail', a.detail, 'placeholder="街道、楼栋、门牌号" maxlength="160"')}<label class="field checkbox"><input name="isDefault" type="checkbox" ${a.isDefault || !state.addresses.length ? 'checked' : ''}>设为默认地址</label><button class="primary wide mt" type="submit">保存地址</button></form>`;
+  }
+  return `${header(addressContext ? '选择收货地址' : '收货地址', addressContext ? 'checkout' : 'me')}<div class="pad">${state.addresses.map((a) => `<div class="list-row"><button class="grow a-action" data-cmd="address-pick" data-id="${e(a.id)}">${a.isDefault ? '<span class="pill">默认</span> ' : ''}${addressText(a)}</button>${routeButton(`address/${a.id}`, ic('pencil', 17), 'icon-btn')}</div>`).join('') || empty('map-pin', '暂无收货地址', '新增一个收货地址用于实物配送。')}${routeButton('address/new', ic('plus', 16) + ' 新增地址', 'soft wide mt')}</div>`;
+}
+const orderAfters = (id) => state.aftersales.filter((a) => a.orderId === id);
+const activeAfter = (a) => !['rejected', 'cancelled', 'refunded'].includes(a.status);
+function available(o, i) {
+  const hold = orderAfters(o.id)
+    .filter(activeAfter)
+    .reduce(
+      (s, a) =>
+        s +
+        (a.items || [a])
+          .filter((x) => sameSku(x,i))
+          .reduce((t, x) => t + x.qty, 0),
+      0,
+    );
+  return Math.max(0, i.qty - (i.refundedQty || 0) - hold);
+}
+function orders() {
+  const filters = ['全部', '待发货', '待收货', '已完成', '已退款', '历史订单'];
+  const rows = state.orders.filter(
+    (o) =>
+      orderFilter === '全部' ||
+      (orderFilter === '历史订单' ? o.source === 'legacy' : orderStatus[o.status] === orderFilter),
+  );
+  return `<header class="titlebar orders-titlebar">${cmd('back', ic('chevron-left', 18) + '我的', 'orders-parent', 'aria-label="返回我的" data-fallback="me"')}<h1>兑换订单</h1>${routeButton('afters', '我的售后 ' + ic('chevron-right', 15), 'tiny-action')}</header><div class="tabs">${filters.map((f) => cmd('order-filter', e(f), f === orderFilter ? 'on' : '', `data-filter="${e(f)}"`)).join('')}</div><div class="panels">${rows.map((o) => `<article class="panel"><div class="status-row"><small class="minor">${e(date(o.createdAt))} ${o.source === 'legacy' ? '· 历史订单' : ''}</small><b class="status">${e(orderStatus[o.status] || o.status)}</b></div><button class="a-action" data-to="order/${e(o.id)}" aria-label="查看订单 ${e(o.id)}">${o.items.map(orderLine).join('')}</button><div class="order-total">实付 <b>${money(o.total)}</b></div><div class="actions">${routeButton(`order/${o.id}`, '查看详情', 'line-button')}${o.status === 'shipped' ? cmd('receive', '确认收货', 'soft', `data-id="${e(o.id)}"`) : ''}</div></article>`).join('') || empty('receipt-text', '暂无此类订单', '兑换记录会在这里更新。')}</div>${bar('me')}`;
+}
+const historyTimeline = (events = []) =>
+  `<ul class="timeline">${[...events]
+    .reverse()
+    .map((v) => `<li>${e(v.title)}<small>${e(date(v.time))}</small></li>`)
+    .join('')}</ul>`;
+function orderDetail(id) {
+  const o = byOrder(id);
+  if (!o) return missing();
+  const afters = orderAfters(id);
+  const rechargeStatus = {
+    partial: '部分到账，等待核实',
+    success: '已全部到账',
+    failed: '充值失败，已退豆',
+    resolve_partial: '已按未到账部分退豆',
+  };
+  const deliveryStatus = rechargeStatus[o.delivery?.outcome] || orderStatus[o.status] || o.status;
+  const getName = value => value==='redpacket'?'红包券码':value==='video'?'会员兑换码':'卡密';
+  const codeName = getName(o.subtype);
+  const rights = o.delivery?.entitlements || (o.delivery?.codes || [o.delivery?.code]).filter(Boolean).map(code=>({code,expiresAt:o.delivery.expiresAt,rulesText:o.items[0]?.rulesText,name:o.items[0]?.name}));
+  return `${header('订单详情', 'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
+  ${o.shipment ? `<section class="section"><h2>物流信息</h2>${kv('承运商', e(o.shipment.carrier))}${kv('运单号', e(o.shipment.tracking))}</section>` : ''}
+  ${o.address ? `<section class="section"><h2>收货信息</h2><div class="mt">${addressText(o.address)}</div></section>` : ''}
+  ${o.kind === 'card' && o.delivery ? `<section class="section"><div class="section-head"><h2>我的${codeName} · ${rights.length} 张</h2>${cmd('card-toggle', cardVisible === id ? '收起'+codeName : '领取'+codeName, 'soft', `data-id="${e(id)}"`)}</div>${rights.map((entitlement,n)=>`<div class="code-entitlement"><b>${e(entitlement.name)} ${e(entitlement.variant)}</b><div class="list-row"><span class="code">${cardVisible===id?e(entitlement.code):'•••• •••• ••••'}</span>${cardVisible===id?cmd('card-copy','复制'+codeName,'line-button',`data-id="${e(id)}" data-index="${n}"`):''}</div>${kv('有效期',e(String(entitlement.expiresAt||o.delivery.expiresAt||'').slice(0,10)))}${entitlement.rulesText?`<p class="rule-snapshot">${e(entitlement.rulesText)}</p>`:''}</div>`).join('')}</section>` : ''}
+  ${o.kind === 'recharge' ? `<section class="section"><h2>直充信息</h2>${kv('充值账号', e(mask(o.account)))}${kv('到账状态', e(deliveryStatus))}</section>` : ''}
+  <section class="section"><h2>兑换商品</h2>${o.items.map((i, n) => `${orderLine(i)}${o.kind === 'physical' && available(o, i) > 0 && (o.status !== 'pending_ship' || n === 0) ? `<div class="actions">${routeButton(`apply/${id}/${n}`, o.status === 'pending_ship' ? '申请整单退款' : '申请退货', 'line-button')}</div>` : ''}`).join('')}</section>
+  ${afters.length ? `<section class="section"><h2>售后服务</h2>${afters.map((a) => link(`after/${a.id}?from=order`, 'rotate-ccw', afterStatus[a.status], money(a.amount))).join('')}</section>` : ''}
+  <section class="section"><h2>订单信息</h2>${kv('订单编号', e(o.id))}${kv('兑换时间', e(date(o.createdAt)))}${kv('实付免疫豆', money(o.total))}${kv('已退免疫豆', money(o.refunded))}</section><section class="section"><h2>订单进度</h2>${historyTimeline(o.timeline)}</section>
+  ${o.status === 'shipped' ? takebar(cmd('receive', '确认收货', 'primary', `data-id="${e(id)}"`)) : ''}`;
+}
+function applyAfter(id, idx) {
+  const o = byOrder(id),
+    i = o?.items[Number(idx)];
+  if (!i) return missing();
+  const whole = o.status === 'pending_ship',
+    max = available(o, i);
+  if (!max)
+    return `${header('申请售后', `order/${id}`)}${empty('package', '暂没有可退数量', '可返回订单查看已有售后。', routeButton(`order/${id}`, '查看订单', 'soft'))}`;
+  return `${header(whole ? '申请整单退款' : '申请退货', `order/${id}`)}<form id="after-apply" class="pad" data-id="${e(id)}" data-idx="${e(idx)}">${(whole ? o.items : [i]).map(orderLine).join('')}<p class="notice">${whole ? '商品尚未发货，本次将申请该订单全部商品退款。' : '审核通过后请查看退回地址并填写寄回单号。'}</p>${whole ? '' : `<label class="field">退货数量<input id="return-qty" type="number" name="qty" min="1" max="${max}" value="1" required step="1"></label>`}<label class="field">申请原因<select name="reason" required><option value="">请选择原因</option>${['不再需要', '商品与描述不符', '收到的商品存在瑕疵', '收到的商品有破损', '其他原因'].map((v) => `<option>${v}</option>`).join('')}</select></label>${kv('预计退回', `<b id="refund-estimate">${money(whole ? o.total - o.refunded : i.price)}</b>`)}<button class="primary wide mt" type="submit">提交售后申请</button></form>`;
+}
+function afterList() {
+  return `${header('我的售后', afterOrigin() === 'me' ? 'me' : 'orders')}<div class="panels">${
+    state.aftersales
+      .map(
+        (a) =>
+          `<article class="panel"><div class="row"><span class="minor">${e(a.id)}</span><strong class="status">${e(afterStatus[a.status])}</strong></div>${(
+            a.items || [a]
+          )
+            .map((i) => {
+              const src = byOrder(a.orderId)?.items.find(
+                (l) => sameSku(l,i),
+              );
+              return src ? orderLine({ ...src, qty: i.qty }) : '';
+            })
+            .join(
+              '',
+            )}<div class="actions">${routeButton(`after/${a.id}${afterOrigin() === 'me' ? '?from=me' : ''}`, '售后详情', 'line-button')}</div></article>`,
+      )
+      .join('') || empty('rotate-ccw', '暂无售后记录', '可从订单详情申请售后。')
+  }</div>`;
+}
+function afterDetail(id) {
+  const a = byAfter(id);
+  if (!a) return missing();
+  const origin = afterOrigin();
+  const parent = origin === 'order' ? `order/${a.orderId}` : origin === 'me' ? 'afters?from=me' : 'afters';
+  return `${header('售后详情', parent)}<div class="heading-status">${ic('rotate-ccw', 27)}<div><h2>${e(afterStatus[a.status])}</h2><p>${a.status === 'refunded' ? '免疫豆已退回账户' : a.requiresReturn ? '实物退货退款' : '订单退款'}</p></div></div>
+  <section class="section"><h2>申请信息</h2>${kv('售后编号', e(a.id))}${kv('原订单', routeButton(`order/${a.orderId}`, e(a.orderId) + ' ' + ic('chevron-right', 14), 'tiny-action'))}${kv('申请原因', e(a.reason))}${kv('申请数量', String(a.qty))}${kv('退款金额', money(a.amount))}${a.note ? kv('处理说明', e(a.note)) : ''}${a.tracking ? kv('寄回物流', e(a.carrier) + ' ' + e(a.tracking)) : ''}</section>
+  ${a.status === 'awaiting_return' ? `<section class="section"><h2>退货寄回</h2><p class="notice">${e(a.returnAddress || '演示收件点：上海市浦东新区云桥路 18 号，迈戈售后组。请使用演示单号，无需实际寄件。')}</p><form id="return-send" data-id="${e(id)}"><label class="field">快递公司<select name="carrier" required><option>顺丰速运</option><option>中通快递</option><option>圆通速递</option><option>京东物流</option><option>其他快递</option></select></label>${field('快递单号', 'tracking', '', 'placeholder="输入寄回单号" maxlength="40"')}<button class="primary wide">提交寄回物流</button></form></section>` : ''}
+  <section class="section"><h2>售后进度</h2>${historyTimeline(a.timeline)}${['requested', 'awaiting_return'].includes(a.status) ? cmd('after-cancel', '撤销申请', 'line-button', `data-id="${e(a.id)}"`) : ''}</section>`;
+}
+function result(id) {
+  const o = byOrder(id);
+  if (!o) return missing();
+  return `${header('兑换结果', 'orders')}<div class="result-page"><div class="result-icon">${ic('check', 31)}</div><h1>兑换成功</h1><p>已扣除 ${money(o.total)}，余额 ${money(state.balance)}。<br>${o.kind === 'physical' ? '可在订单中跟踪发货和物流进度。' : o.kind === 'card' ? '卡券已发放，可在订单详情查看。' : '充值已受理，可在订单详情查看进度。'}</p>${routeButton(`order/${id}`, '查看订单', 'primary wide')}${routeButton('home', '继续逛商城', 'line-button mt wide')}</div>`;
+}
+const missing = () =>
+  `${header('记录详情')}${empty('search', '暂未找到记录', '请返回商城首页重新进入。', routeButton('home', '返回商城', 'soft'))}`;
+
+const browse = new ShopBrowse({
+  state:()=>state,nav,bar,header,notice,
+  buy:(p,s,qty,phone)=>beginCheckout([{productId:p.id,skuId:s.id,variant:s.variant,qty}],false,phone),
+  add:(p,s,qty)=>guarded(async()=>{
+    const existing=state.cart.find(i=>i.skuId===s.id);
+    await act('cart.set',{productId:p.id,skuId:s.id,variant:s.variant,qty:(existing?.qty||0)+qty});
+    picked.add(s.id);notice('已加入购物车');
+  })
+});
+browse.render = () => render();
+
+function render() {
+  if (!state) return;
+  const [view, id, n] = route();
+  const views = {
+    home:()=>browse.home(),
+    search:()=>browse.search(),
+    categories:()=>browse.categoryPage(),
+    group:()=>browse.groupPage(id),
+    cart,
+    checkout,
+    orders,
+    afters: afterList,
+    me,
+    wallet,
+    addresses: () => addresses(),
+    address: () => addresses(id),
+    order: () => orderDetail(id),
+    product: () => browse.product(id),
+    apply: () => applyAfter(id, n),
+    after: () => afterDetail(id),
+    result: () => result(id),
+  };
+  app.innerHTML = (views[view] || missing)();
+}
+function update(next) {
+  if (!next?.products) return;
+  state = next;
+  if (!initializedPicks) {
+    picked = new Set(next.cart.map((i) => lineKey(i)));
+    initializedPicks = true;
+  }
+  // Keep a partially entered address or return waybill intact when another device updates an order.
+  if (['address', 'apply'].includes(route()[0]) && app.querySelector('form')) return;
+  if (
+    route()[0] === 'after' &&
+    app.querySelector('#return-send') &&
+    byAfter(route()[1])?.status === 'awaiting_return'
+  )
+    return;
+  if (route()[0] === 'search' && document.activeElement?.name === 'keyword') return;
+  if (route()[0] === 'checkout' && document.activeElement?.name === 'account') return;
+  if(document.activeElement?.id==='topup-account')return;
+  render();
+  if(browse.modal.open&&browse.sheet==='sku')browse.showSkuSheet(true);
+}
+let previousRoute = route().join('/');
+const scrollPositions = new Map();
+window.addEventListener('hashchange', () => {
+  scrollPositions.set(previousRoute, window.scrollY);
+  const [v] = route();
+  if (v !== 'order') cardVisible = '';
+  if (v === 'apply' && previousRoute !== route().join('/')) afterIntent = uid();
+  browse.navigationChanged();
+  if (v === 'addresses' && !previousRoute.startsWith('address') && previousRoute !== 'checkout')
+    addressContext = '';
+  if (v === 'orders' && previousRoute !== 'me' && !previousRoute.startsWith('order/')) orderFilter='全部';
+  previousRoute = route().join('/');
+  render();
+  window.scrollTo(
+    0,
+    ['home','search','categories','group','cart','orders','me'].includes(v) ? scrollPositions.get(previousRoute) || 0 : 0,
+  );
+});
+function ask(title, detail, action) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'confirm-dialog';
+    dlg.innerHTML = `<h2>${e(title)}</h2><p class="sub mt">${e(detail)}</p><div class="actions"><button class="line-button" data-answer="0">返回</button><button class="primary" data-answer="1">${e(action)}</button></div>`;
+    document.body.append(dlg);
+    dlg.showModal();
+    const finish = (v) => {
+      dlg.close();
+      dlg.remove();
+      resolve(v);
+    };
+    dlg.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-answer]');
+      if (btn) finish(btn.dataset.answer === '1');
+    });
+    dlg.addEventListener('cancel', (ev) => {
+      ev.preventDefault();
+      finish(false);
+    });
+  });
+}
+async function guarded(work) {
+  if (busy) return;
+  busy = true;
+  try {
+    await work();
+  } catch (err) {
+    notice(err?.message || '操作未完成，请稍后重试');
+  } finally {
+    busy = false;
+  }
+}
+app.addEventListener('click', async (ev) => {
+  const el = ev.target.closest('[data-to],[data-cmd],[data-browse]');
+  if (!el || el.disabled) return;
+  if(el.dataset.browse){browse.click(el);return;}
+  if (el.dataset.to) {
+    if(el.dataset.to==='orders' && route()[0]==='me') orderFilter='全部';
+    nav(el.dataset.to);
+    return;
+  }
+  const { cmd: action, id, v, step, filter } = el.dataset;
+  if (action === 'back') {
+    nav(el.dataset.fallback || 'home');
+    return;
+  }
+  if (action === 'pick') {
+    const k = el.dataset.sku || JSON.stringify([id,v]);
+    picked.has(k) ? picked.delete(k) : picked.add(k);
+    render();
+    return;
+  }
+  if (action === 'checkout-cart') {
+    const items = state.cart.filter((i) => picked.has(lineKey(i)));
+    if (items.length) beginCheckout(items, true);
+    return;
+  }
+  if (action === 'checkout-address') {
+    addressContext = 'checkout';
+    nav('addresses');
+    return;
+  }
+  if (action === 'address-pick') {
+    if (addressContext === 'checkout' && draft) {
+      draft.addressId = id;
+      storeDraft();
+      addressContext = '';
+      nav('checkout');
+    } else nav(`address/${id}`);
+    return;
+  }
+  if (action === 'requote') {
+    for(const i of draft.items){const s=buyingSku(byId(i.productId),i);if(!s || !canBuy(s))return notice('该规格暂不可兑'); Object.assign(i,{skuId:s.id,variant:s.variant,price:s.price,quoteKey:s.quoteKey});}
+    draft.requestId = uid();
+    storeDraft();
+    render();
+    notice('报价已更新，请确认');
+    return;
+  }
+  if (action === 'order-filter') {
+    orderFilter = filter;
+    render();
+    return;
+  }
+  if (action === 'my-filter') {
+    if (filter === '售后') nav('afters?from=me');
+    else {
+      orderFilter = filter;
+      nav('orders');
+    }
+    return;
+  }
+  if (action === 'card-toggle') {
+    cardVisible = cardVisible === id ? '' : id;
+    render();
+    return;
+  }
+  if (action === 'card-copy') {
+    const delivery = byOrder(id).delivery;
+    try {
+      await navigator.clipboard.writeText(
+        (delivery.entitlements?.map(item=>item.code) || delivery.codes || [delivery.code])[Number(el.dataset.index) || 0],
+      );
+      notice('兑换码已复制');
+    } catch {
+      notice('可长按兑换码复制');
+    }
+    return;
+  }
+  await guarded(async () => {
+    if (action === 'cart-qty' || action === 'remove') {
+      const item = state.cart.find((i) => sameSku(i,{productId:id,skuId:el.dataset.sku,variant:v}));
+      if (!item) return;
+      if (action === 'remove' && !(await ask('移除商品？', byId(id).name, '确认移除'))) return;
+      await act('cart.set', {
+        productId: id,
+        variant: v,
+        skuId:item.skuId,
+        qty: action === 'remove' ? 0 : item.qty + Number(step),
+      });
+      if (action === 'remove') picked.delete(el.dataset.sku || JSON.stringify([id,v]));
+    } else if (action === 'submit-order') {
+      if (!draft) return;
+      if (
+        draft.kind === 'recharge' &&
+        (!/^1\d{10}$/.test(draft.account) || !draft.accountConfirmed)
+      ) {
+        notice('请填写有效手机号并勾选确认');
+        return;
+      }
+      el.disabled = true;
+      el.textContent = '正在确认…';
+      try {
+        const created = await act('order.create', {
+          requestId: draft.requestId,
+          items: draft.items,
+          addressId: draft.addressId,
+          account: draft.account,
+          fromCart: draft.fromCart,
+        });
+        draft = null;
+        storeDraft();
+        nav(`result/${created.id}`);
+      } finally {
+        el.disabled = false;
+        el.textContent = '确认兑换';
+      }
+    } else if (action === 'receive') {
+      if (!(await ask('确认已收到商品？', '请核对包裹后确认收货。', '确认收货'))) return;
+      await act('order.receive', { orderId: id });
+      notice('已确认收货');
+    } else if (action === 'after-cancel') {
+      if (!(await ask('撤销售后申请？', '撤销后本次售后将结束。', '确认撤销'))) return;
+      await act('after.cancel', { afterId: id });
+      notice('已撤销申请');
+    }
+  });
+});
+app.addEventListener('input', (ev) => {
+  const input = ev.target;
+  if(input.id==='topup-account'){browse.phoneInput(input);return;}
+  if (input.name === 'account' && draft) {
+    draft.account = input.value.trim();
+    draft.accountConfirmed = false;
+    const c = document.querySelector('#confirm-account');
+    if (c) c.checked = false;
+    storeDraft();
+  }
+  if (input.id === 'confirm-account' && draft) {
+    draft.accountConfirmed = input.checked;
+    storeDraft();
+  }
+  if (input.id === 'return-qty') {
+    const [, id, n] = route();
+    const line = byOrder(id)?.items[Number(n)];
+    const el = document.querySelector('#refund-estimate');
+    if (line && el)
+      el.textContent = money(
+        Math.max(0, Math.min(available(byOrder(id), line), Number(input.value) || 0)) * line.price,
+      );
+  }
+});
+app.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const form = ev.target,
+    data = Object.fromEntries(new FormData(form));
+  if (form.id === 'search') {
+    browse.filter('search').term = (data.keyword || '').trim();
+    render();
+    return;
+  }
+  guarded(async () => {
+    if (form.id === 'address-save') {
+      const address = { ...data, isDefault: form.elements.isDefault.checked };
+      if (form.dataset.id) address.id = form.dataset.id;
+      const result = await act('address.save', { address });
+      notice('收货地址已保存');
+      if (addressContext === 'checkout' && draft && result?.id) {
+        draft.addressId = result.id;
+        storeDraft();
+        addressContext = '';
+        nav('checkout');
+      } else nav('addresses');
+    } else if (form.id === 'after-apply') {
+      const o = byOrder(form.dataset.id),
+        i = o.items[Number(form.dataset.idx)];
+      const result = await act('after.create', {
+        requestId: afterIntent || (afterIntent = uid()),
+        orderId: o.id,
+        productId: i.productId,
+        skuId:i.skuId,
+        variant: i.variant,
+        qty: Number(data.qty || i.qty),
+        reason: data.reason,
+      });
+      notice('售后申请已提交');
+      nav(`after/${result.id}?from=order`);
+    } else if (form.id === 'return-send') {
+      await act('after.return', {
+        afterId: form.dataset.id,
+        carrier: data.carrier,
+        tracking: data.tracking.trim(),
+      });
+      notice('寄回物流已提交');
+    }
+  });
+});
+connect(update).catch(() => {
+  if (state) return;
+  app.innerHTML = '<div class="empty"><h3>暂时无法连接商城</h3><p class="sub">请确认本地服务已启动，再刷新重试。</p><button id="retry-load" class="soft">重新加载</button></div>';
+  app.querySelector('#retry-load').addEventListener('click', () => location.reload());
+});

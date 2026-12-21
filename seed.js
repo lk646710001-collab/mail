@@ -1,0 +1,77 @@
+import {buildOffers,upgradeCatalog} from './catalog.js';
+
+const catalog = [
+  ['flask', '轻量随行保温杯', '500 mL · 双层真空锁温', '居家生活', 'physical', 1280, 136, 326, ['鼠尾草绿 · 500 mL', '云雾白 · 500 mL'], '轻盈的不锈钢杯身搭配旋拧密封杯盖，适合通勤、阅读和短途出行。'],
+  ['headphones', '无线头戴式耳机', '柔软耳罩 · 蓝牙连接', '数码好物', 'physical', 2680, 64, 182, ['雾灰色'], '柔软包耳设计，可调节头梁，支持蓝牙连接，适合日常听课和通勤。'],
+  ['mug', '日常陶瓷马克杯', '细腻釉面 · 350 mL', '居家生活', 'physical', 680, 108, 487, ['奶油白 · 350 mL'], '厚实陶瓷与宽把手设计，适合温水、咖啡及茶饮。'],
+  ['backpack', '城市轻行双肩包', '轻装通勤 · 18 L', '运动户外', 'physical', 1980, 52, 216, ['标准款 · 18 L'], '适合通勤与周末轻旅行，分区收纳日常物品。'],
+  ['earbuds', '便携无线蓝牙耳机', '真无线 · 随身充电盒', '数码好物', 'physical', 1680, 80, 159, ['标准款'], '紧凑充电盒便于随身携带，支持移动设备蓝牙配对。'],
+  ['lamp', '桌面阅读灯', '柔和照明 · 桌面陪伴', '居家生活', 'physical', 1480, 48, 127, ['标准款'], '为书桌和床头提供柔和光线，适合近距离阅读。'],
+  ['video', '影音会员月卡', '数字卡券 · 兑换后领取', '虚拟权益', 'card', 800, 800, 743, ['月卡 · 30 天'], '兑换后在订单中查看模拟卡密及有效期。演示卡密仅用于本地展示。'],
+  ['topup', '手机话费直充', '10 元面值 · 充值到指定号码', '虚拟权益', 'recharge', 1000, 356, 398, ['10 元话费'], '确认后向指定模拟手机账户充值，可在订单中查看到账进度。'],
+];
+
+const candidateRows = [
+  ['flask-mini','轻量随行保温杯 · 迷你款','350 mL · 轻便随行','居家生活','physical',46.5,72,0,['鼠尾草绿 · 350 mL'],'同系列小容量杯身，便于放入小包携带。','flask'],
+  ['mug-large','日常陶瓷马克杯 · 大容量','450 mL · 宽口陶瓷','居家生活','physical',39.9,55,0,['奶油白 · 450 mL'],'大容量宽口杯，适合茶饮及咖啡。','mug'],
+  ['video-quarter','影音会员季卡','数字卡券 · 90 天权益','虚拟权益','card',96,186,0,['季卡 · 90 天'],'兑换后领取模拟卡密并查看有效期。','video']
+];
+
+const channelOfferId = id => 'MG-' + id.toUpperCase();
+export const channelOfferPool = buildOffers([
+  ...candidateRows,
+  ...catalog.map(([id,name,subtitle,category,kind,price,stock,redeemed,variants,description]) =>
+    [id,name,subtitle,category,kind,price/20,stock,redeemed,variants,description,id])
+].map(([productId,name,subtitle,category,kind,basePrice,stock,,variants,description,imageId])=>({
+  offerId:channelOfferId(productId),productId,name,subtitle,category,kind,source:'迈戈商城',basePrice,
+  variants,description,stock,image:'/mail/assets/'+imageId+'.webp'
+})));
+
+export function createLegacySeed(now = Date.now()) {
+  const products = catalog.map(([id, name, subtitle, category, kind, price, stock, redeemed, variants, description], index) => ({
+    id, name, subtitle, category, kind, price, stock, redeemed, variants, description,
+    image: '/mail/assets/' + id + '.webp', sort: (index + 1) * 10, basePrice: price / 20, onSale: true, source: '迈戈商城',offerId:channelOfferId(id)
+  }));
+  const address = { id: 'address-demo', name: '林晓', phone: '13800000018', region: '上海市 上海市 浦东新区', detail: '锦绣路 88 号 2 栋 801 室', isDefault: true };
+  const day = 86400000;
+  const date = days => new Date(now - days * day).toISOString();
+  const sampleOrders = [
+    ['flask', 'pending_ship', 0.05, 'native'], ['mug', 'shipped', 1, 'native'], ['video', 'completed', 2, 'native'],
+    ['lamp', 'completed', 4, 'native'], ['backpack', 'completed', 12, 'legacy'], ['mug', 'completed', 210, 'legacy']
+  ];
+  const orders = sampleOrders.map(([id, status, days, source], i) => {
+    const p = products.find(row => row.id === id);
+    const createdAt = date(days);
+    const orderId = 'EX' + createdAt.slice(0, 10).replaceAll('-', '') + String(8090 - i);
+    const events = [{title: '兑换成功，免疫豆已扣除', time: createdAt}];
+    const shipped = p.kind === 'physical' && status !== 'pending_ship';
+    const completed = status === 'completed';
+    if (shipped) events.push({title: '商品已发出', time: date(days - 0.2)});
+    if (completed) events.push({title: p.kind === 'card' ? '卡券已发放' : '已确认收货', time: date(days - 0.5)});
+    return {id: orderId, channelId: 'MG' + orderId.slice(2), source, status, kind: p.kind, customer: '林晓',
+      items: [{productId:id, name:p.name, image:p.image, variant:p.variants[0], price:p.price, qty:1, refundedQty:0}],
+      total:p.price, refunded:0, createdAt, updatedAt: events.at(-1).time, address:p.kind === 'physical' ? {...address} : null, account:'',
+      shipment:shipped ? {carrier:'顺丰速运', tracking:'SFDEMO300100' + i} : null,
+      delivery: p.kind === 'card' ? {code:'DEMO-MONTH-0286', expiresAt:date(-60)} : null, timeline:events };
+  });
+  const oldestFirst = [...orders].reverse();
+  const opening = 12860 + orders.reduce((sum, o) => sum + o.total, 0);
+  let balance = opening;
+  const ledger = [{id:'LS00001', orderId:'', title:'期初免疫豆余额', delta:opening, balance, createdAt:date(211)}];
+  for (const [i,o] of oldestFirst.entries()) {
+    balance -= o.total;
+    ledger.unshift({id:'LS0000' + (i+2), orderId:o.id, title:'商品兑换 · ' + o.items[0].name, delta:-o.total, balance, createdAt:o.createdAt});
+  }
+  const forReturn = orders[3];
+  const line = forReturn.items[0];
+  const after = {id:'AS2026018071', orderId:forReturn.id, productId:line.productId, variant:line.variant, qty:1,
+    amount:line.price, reason:'收到的商品存在瑕疵', status:'requested', createdAt:date(0.4), updatedAt:date(0.4),
+    requiresReturn:true, items:[{productId:line.productId,variant:line.variant,qty:1}], carrier:'',tracking:'',note:'',
+    timeline:[{title:'已提交售后申请',time:date(0.4)}]};
+  return {version:1, products, orders, cart:[],addresses:[address],balance,ledger,aftersales:[after],settings:{ratio:20},
+    requests:{}};
+}
+
+export function createSeed(now = Date.now()) {
+  return upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true});
+}

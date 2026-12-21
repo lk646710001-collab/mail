@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>商城工作台 · 听听专家说</title>
+  <link rel="stylesheet" href="/mail/workspace.css">
+</head>
+<body>
+  <header class="site-header"><div class="header-inner">
+    <a class="brand" href="/mail/index.html"><span class="brand-symbol" data-icon="audio-lines"></span><strong>听听专家说</strong></a>
+    <nav class="topnav" aria-label="主导航">
+      <a class="active" href="/mail/index.html">工作台</a><a href="/mail/admin.html">运营后台</a><a href="/mail/docs.html?view=product">方案文档</a>
+    </nav>
+    <div class="environment"><i></i><span id="environment-label">本地演示</span></div><span class="account-mark" title="演示运营账号">运</span>
+  </div></header>
+  <main class="workspace">
+    <div class="page-heading"><div><h1>商城工作台</h1><p>听听专家说免疫豆商城</p></div><time id="today"></time></div>
+    <section aria-label="商城概况" class="metrics" id="metrics"></section>
+    <section class="lane"><div class="section-heading"><h2>应用入口</h2><button class="phone-access" id="mobile-access"><span data-icon="smartphone"></span>手机访问</button></div>
+      <div class="app-grid">
+        <a class="launch launch-shop" href="/mail/shop.html">
+          <div class="launch-copy"><span class="launch-type"><span data-icon="smartphone"></span>用户端 H5</span><h3>移动端商城</h3><p>免疫豆兑换、订单与售后</p><span class="launch-button">进入商城 <span data-icon="arrow-right"></span></span></div>
+          <div class="phone-preview" aria-hidden="true"><div class="speaker"></div><strong>免疫豆商城</strong><div class="mini-poster"><img src="/mail/assets/merch.webp" alt=""></div><div class="phone-images"><img src="/mail/assets/flask.webp" alt=""><img src="/mail/assets/headphones.webp" alt=""></div></div>
+        </a>
+        <a class="launch launch-admin" href="/mail/admin.html">
+          <div class="launch-copy"><span class="launch-type"><span data-icon="monitor"></span>Web 管理端</span><h3>运营管理后台</h3><p>商品管理、履约与退豆审核</p><span class="launch-button">进入后台 <span data-icon="arrow-right"></span></span></div>
+          <div class="desktop-preview" aria-hidden="true"><div class="preview-chrome"><i></i><i></i><i></i></div><div class="preview-body"><div class="mini-side"><b></b><i></i><i></i><i></i><i></i></div><div class="mini-main"><strong>运营概览</strong><div class="mini-metrics"><i></i><i></i><i></i></div><div class="mini-graph"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div class="mini-rule"></div><div class="mini-rule"></div></div></div></div>
+        </a>
+      </div>
+    </section>
+    <div class="lower-grid">
+      <section class="activity-column"><div class="section-heading"><h2>最近动态</h2><div class="filters" aria-label="动态筛选"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="orders" aria-pressed="false">订单</button><button data-filter="aftersales" aria-pressed="false">售后</button></div></div>
+        <div class="feed" id="feed" aria-live="polite">正在同步…</div>
+      </section>
+      <section><div class="section-heading"><h2>项目方案</h2></div>
+        <div class="documents">
+          <a href="/mail/docs.html?view=product"><span class="doc-icon teal" data-icon="book-open"></span><span><strong>产品设计方案</strong><small>业务流程、产品规则与验收</small></span><span class="go" data-icon="arrow-up-right"></span></a>
+          <a href="/mail/docs.html?view=technical"><span class="doc-icon violet" data-icon="network"></span><span><strong>技术设计方案</strong><small>系统架构、接口与渠道扩展</small></span><span class="go" data-icon="arrow-up-right"></span></a>
+        </div>
+      </section>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <dialog class="mobile-dialog" id="mobile-dialog" aria-labelledby="access-title">
+    <form method="dialog"><h2 id="access-title">手机访问</h2><button aria-label="关闭" title="关闭" data-icon="x"></button></form>
+    <div id="network-info" aria-live="polite"></div>
+    <a id="open-shop" href="/mail/shop.html">在本机打开 H5 商城 →</a>
+  </dialog>
+  <script type="module" src="/mail/workspace.js"></script>
+</body>
+</html>
