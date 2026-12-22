@@ -1,5 +1,4 @@
-const groupNames = ['居家生活','运动户外','数码好物','虚拟权益'];
-export {groupNames};
+import { assignLabels, mapMaige, migrateDictionary } from './dictionary.js';
 const subtypeOf = (id,kind) => id.startsWith('redpacket') ? 'redpacket' : kind === 'card' ? 'video' : kind === 'recharge' ? 'topup' : 'physical';
 const priceRule = () => ({mode:'percent',value:0});
 const classNames = {
@@ -80,7 +79,7 @@ export function buildOffers(original) {
   }
   return bases.map(p=>{
     const key=imageType(p),subtype=subtypeOf(p.productId,p.kind);
-    const spec={...p,id:p.productId,subtype,brand:brandNames[key]||'迈戈精选',subcategory:classNames[key]||'其他商品',syncAt:updatedAt};
+    const spec={...p,id:p.productId,productSource:'channel',subtype,...mapMaige(p.category,subtype),brand:brandNames[key]||'迈戈精选',subcategory:classNames[key]||'其他商品',syncAt:updatedAt};
     spec.rulesText=subtype==='redpacket'?'兑换码仅用于指定演示商户抵扣，按券种使用，不可提现。领取后 90 天内有效。':
       subtype==='video'?'在所选视频平台兑换会员时长；领取后 90 天内兑换，每个兑换码仅可使用一次。':
       subtype==='topup'?'仅充入已确认的手机号；异常或部分到账由渠道核实后处理。':'';
@@ -90,20 +89,22 @@ export function buildOffers(original) {
 }
 
 export function skuQuote(s,p,sku) {
-  const rule=sku.rule||s.settings.categoryRules[p.category]||s.settings.globalRule;
-  const base=unit(sku.basePrice), amount=unit(rule.value), ratio=unit(s.settings.ratio);
+  const rule=sku.rule||s.settings.categoryRules[p.categoryId||p.category]||s.settings.globalRule;
+  const pricingBase=sku.baseOverride??sku.basePrice;
+  const base=unit(pricingBase), amount=unit(rule.value), ratio=unit(s.settings.ratio);
   const saleCents=rule.mode==='fixed'?base+amount:Math.floor((base*(10000+amount)+5000)/10000);
-  const salePrice=saleCents/100, computed=Math.ceil(saleCents*ratio/10000);
-  const quoteKey=[base,rule.mode,amount,ratio].join(':');
-  const legacy=sku.legacyQuoteKey===quoteKey;
-  const price=legacy?sku.legacyPrice:computed;
+  const salePrice=saleCents/100, price=Math.ceil(saleCents*ratio/10000);
+  const quoteKey=JSON.stringify([base,rule.mode,amount,ratio,sku.variant,sku.minQty,p.productSource,sku.basePrice]);
   const reasons=[];
-  if(!sku.channelOnSale) reasons.push('渠道已停售');
+  if(p.productSource!=='platform'){
+    if(!sku.channelOnSale) reasons.push('渠道已停售');
+    if(!(sku.basePrice>0)) reasons.push('渠道基价无效');
+  }
   if(sku.stock < sku.minQty) reasons.push('库存不足起订量');
-  if(!Number.isFinite(sku.basePrice)||sku.basePrice<=0||price<=0||price>10000000) reasons.push('价格无效');
+  if(!Number.isFinite(pricingBase)||pricingBase<=0||price<=0||price>10000000) reasons.push('价格无效');
   if(p.kind==='physical'&&!sku.freeShipping) reasons.push('不满足包邮要求');
   if(p.kind!=='physical'&&!sku.deliveryReady) reasons.push('缺少虚拟交付规则');
-  return {effectiveRule:{...rule},salePrice,price,quoteKey:quoteKey+':'+price,eligible:!reasons.length,reasons};
+  return {pricingBase,effectiveRule:{...rule},salePrice,price,quoteKey,eligible:!reasons.length,reasons};
 }
 export function updateSummaries(s) {
   for(const p of s.products) {
@@ -114,19 +115,26 @@ export function updateSummaries(s) {
     p.variants=p.skus.map(k=>k.variant);
     const available=p.skus.filter(k=>k.onSale&&k.eligible);
     const display=(available.length?available:p.skus).reduce((a,b)=>a.price<=b.price?a:b);
-    p.price=display.price;p.basePrice=display.basePrice;
+    p.price=display.price;p.basePrice=display.pricingBase;
     p.stock=p.skus.reduce((sum,k,i,arr)=>sum+(!k.poolId||arr.findIndex(x=>x.poolId===k.poolId)===i?k.stock:0),0);
-    p.onSale=p.skus.some(k=>k.onSale&&k.channelOnSale);
+    p.onSale=available.length>0;
   }
 }
 
 export function offerView(s,pool) {
-  return pool.map(offer=>{
+  return pool.map(source=>{
+    const offer={...source};
+    offer.mapped=assignLabels(s,offer);
     const p=s.products.find(p=>p.id===offer.productId);
     const skus=offer.skus.map(template=>{
       const imported=p?.skus.find(k=>k.id===template.id);
       const sk={...template,...s.channelChanges[template.id],...imported,imported:Boolean(imported),onSale:imported?.onSale||false};
-      return {...sk,...skuQuote(s,p||offer,sk)};
+      const quote=skuQuote(s,p||offer,sk);
+      if(!offer.mapped&&!imported){
+        quote.eligible=false;
+        quote.reasons.push('经营类目或商品类型未映射、已停用');
+      }
+      return {...sk,...quote};
     });
     const imported=skus.filter(sk=>sk.imported).length;
     return {...offer,skus,imported:imported===skus.length,importedCount:imported,syncAt:s.channelChanges[offer.offerId]?.syncAt||offer.syncAt};
@@ -146,10 +154,30 @@ export function instantiateSpu(offer,skus,sort,onSale) {
 const digest=value=>Array.from(value).reduce((sum,c)=>(Math.imul(sum,31)+c.codePointAt(0))>>>0,5381).toString(36);
 
 export function upgradeCatalog(input,pool,{fresh=false}={}) {
-  if(input.schemaVersion===2) return input;
-  if(input.schemaVersion>2) throw new Error('演示存档版本过高，请使用对应版本的商城');
+  if(input.schemaVersion===4) return input;
+  if(input.schemaVersion>4) throw new Error('演示存档版本过高，请使用对应版本的商城');
   const s=structuredClone(input);
-  s.schemaVersion=2;s.stockPools={};s.channelChanges={};s.groups=defaultGroups();s.migrations=[];
+  if(s.schemaVersion!==3){
+    if(s.schemaVersion!==2) upgradeLegacy(s,pool);
+    for(const p of s.products){
+      p.productSource='channel';
+      for(const sk of p.skus){
+        delete sk.legacyPrice;
+        delete sk.legacyQuoteKey;
+      }
+    }
+    for(const o of s.orders) o.fulfillment='maige';
+  }
+  s.schemaVersion=4;
+  s.auditLog=[];s.held=0;s.channelMode='success';
+  migrateDictionary(s);
+  updateSummaries(s);
+  if(!fresh) s.version++;
+  return s;
+}
+
+function upgradeLegacy(s,pool) {
+  s.stockPools={};s.channelChanges={};s.groups=defaultGroups();s.migrations=[];
   s.settings={...s.settings,globalRule:priceRule(),categoryRules:{}};
   for(const p of s.products) {
     const offer=pool.find(o=>o.productId===p.id);
@@ -163,11 +191,6 @@ export function upgradeCatalog(input,pool,{fresh=false}={}) {
       if(!known) sk.id=sk.skuId=p.offerId+'-V'+digest(variant);
       if(p.variants.length>1) sk.poolId=p.id;
       if(p.id==='flask'&&variant.includes('云雾白'))sk.image='/mail/assets/flask-white.webp';
-      const quote=skuQuote(s,p,sk);
-      if(quote.price!==p.price){
-        sk.legacyPrice=p.price;sk.legacyQuoteKey=quote.quoteKey.split(':').slice(0,-1).join(':');
-        s.migrations.push({skuId:sk.id,oldPrice:p.price,rulePrice:quote.price,note:'旧人工豆价保留至该规格规则或基价改变'});
-      }
       return sk;
     });
   }
@@ -194,6 +217,4 @@ export function upgradeCatalog(input,pool,{fresh=false}={}) {
     o.subtype??=o.items[0]?.subtype;
   }
   for(const a of s.aftersales) { mapLine(a);for(const row of a.items||[])mapLine(row); }
-  if(!fresh) s.version+=1;
-  return s;
 }

@@ -12,23 +12,24 @@ document.querySelector('[data-view="'+view+'"]').setAttribute('aria-current','pa
 document.querySelector('.brand-symbol').innerHTML=icon('audio-lines');
 if (isStatic) document.querySelector('#environment-label').textContent='静态演示';
 
+const fulfillment = '\n| 自营实物 | 运营自建规格，维护基价和库存。模拟扣豆占库后，后台登记发货、办理售后。 |\n| 迈戈选品 | 模拟下一单正常接单、超时待核实或明确拒单。暂扣和占库后，成功转实扣，拒单释放。超时只查原单，保持占用直至结果明确。 |\n| 售后与核对 | 模拟回传物流和退款，核对退款编号和应退豆数。差异进入待核对，调价、上下架、退款等操作可查日志。 |\n| 正式系统 | 演示数据和编码均为样例。认证、账本、渠道查询、库存及退款需真实联调，按第 10 节核对异常、幂等和跨日差异。 |';
 const demo = isStatic ? {
   id:'demo', title:'静态演示实现',
-  body:'工作台、H5 商城、运营后台和方案页均由静态文件提供。演示使用模拟商品、账户和历史订单。\n\n| 模块 | 本次实现 |\n|---|---|\n| 数据存储 | 浏览器通过 IndexedDB 保存本次演示的商品、订单、免疫豆流水和售后记录，刷新页面后可继续操作。清除此站点的浏览器数据会重置演示进度。 |\n| 订单联动 | 在同一浏览器的同一用户配置中，从工作台分别打开 H5 和后台，可以观察下单、发货和退豆的更新。不同浏览器、设备和独立隐私会话各自使用模拟账户。 |\n| 正式系统 | 演示下单时直接模拟扣豆。以下章节描述专家说认证、暂扣、渠道下单后确认或释放及原单退豆的目标流程，需服务端开发联调。 |'
+  body:'工作台、H5 商城、运营后台和方案页均由静态文件提供。演示使用模拟商品、账户和历史订单。\n\n| 模块 | 本次实现 |\n|---|---|\n| 数据存储 | 浏览器通过 IndexedDB 保存本次演示的商品、订单、免疫豆流水和售后记录，刷新页面后可继续操作。清除此站点的浏览器数据会重置演示进度。 |\n| 订单联动 | 在同一浏览器的同一用户配置中，从工作台分别打开 H5 和后台，可以观察下单、发货和退豆的更新。不同浏览器、设备和独立隐私会话各自使用模拟账户。 |' + fulfillment
 } : {
   id:'demo', title:'本地演示实现',
-  body:'移动商城与运营后台使用原生 JavaScript、HTML 和 CSS，由同一个 Node.js 服务提供页面、模拟交易和实时更新。演示账户及历史订单均由本地种子数据生成。\n\n| 模块 | 本次实现 |\n|---|---|\n| 入口 | 工作台、移动 H5、运营后台和本方案阅读页 |\n| 本地接口 | GET /api/state 读取演示状态，POST /api/action 执行交易。GET /api/events 推送变更版本，各端重新获取最新状态 |\n| 存储与交易 | 服务端校验余额与成交价，保存订单行快照、免疫豆流水及售后状态。单进程写入临时文件后原子替换存档；提交意图重复到达时返回原结果 |\n| 移动与运营角色 | 同一个模拟用户在 H5 兑换，运营人员在后台处理订单和售后。本机下单直接模拟扣豆，真实身份认证、暂扣和物流尚未接入 |\n| 正式系统 | 专家说校验认证和余额、暂扣并请求渠道下单。迈戈下单成功即确认原暂扣，明确失败释放，结果未知查原单。正式接口需双方联调 |'
+  body:'移动商城与运营后台使用原生 JavaScript、HTML 和 CSS，由同一个 Node.js 服务提供页面、模拟交易和实时更新。演示账户及历史订单均由本地种子数据生成。\n\n| 模块 | 本次实现 |\n|---|---|\n| 入口 | 工作台、移动 H5、运营后台和本方案阅读页 |\n| 本地接口 | GET /api/state 读取演示状态，POST /api/action 执行交易。GET /api/events 推送变更版本，各端重新获取最新状态 |\n| 存储与交易 | 服务端校验余额与成交价，保存订单行快照、免疫豆流水及售后状态。单进程写入临时文件后原子替换存档；提交意图重复到达时返回原结果 |' + fulfillment
 };
 const diagram=`<figure class="system-map">
   <div>专家说移动商城 · 运营后台</div><span aria-hidden="true">↓</span>
-  <div><b>专家说商城服务</b><small>商品、报价、订单、售后与异常处理</small></div>
+  <div><b>专家说商城服务</b><small>商品与报价、订单、自营库存与发货、售后</small></div>
   <span aria-hidden="true">↓</span>
   <div class="map-pair">
     <div><b>专家说用户中心</b><small>登录与业务认证</small></div>
-    <div><b>专家说免疫豆账本</b><small>暂扣、确认、释放、退豆</small></div>
+    <div><b>专家说免疫豆账本</b><small>直接扣豆、暂扣、确认、释放、退豆</small></div>
     <div><b>渠道适配器</b><small>对接迈戈及其他供应商</small><small>商品、订单履约、退货售后</small></div>
   </div>
-  <figcaption>专家说先暂扣，迈戈下单成功即确认原暂扣。渠道只返回业务结果。</figcaption>
+  <figcaption>自营直接扣豆并占库，由专家说发货。迈戈先暂扣并占库，成功转实扣，拒单释放，超时只查原单。</figcaption>
 </figure>`;
 
 async function read() {
@@ -37,7 +38,7 @@ async function read() {
   const raw=await res.text();
   const all=[...raw.matchAll(/^## (\d+)\. (.+)$/gm)];
   const chapters=all.map((m,i)=>({id:'s'+m[1],n:Number(m[1]),title:m[2],body:raw.slice(m.index+m[0].length,all[i+1]?.index??raw.length).trim()}));
-  const keep=technical?[1,4,5,6,7,8,9,10,11,12,13]:[1,2,3,4,5,6,7,9,10,11,12,13];
+  const keep=technical?[1,3,4,5,6,7,8,9,10,11,12,13]:[1,2,3,4,5,6,7,9,10,11,12,13];
   const selected=chapters.filter(s=>keep.includes(s.n));
   if (technical) selected.splice(1,0,demo);
   document.querySelector('#contents').innerHTML=selected.map(s=>'<a href="#'+s.id+'">'+esc(s.title)+'</a>').join('');

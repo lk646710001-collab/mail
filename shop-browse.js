@@ -22,6 +22,7 @@ const defaultRules = {
 };
 export const buyingSku = (p, item) => p?.skus?.find(s => item.skuId ? s.id===item.skuId : s.variant===item.variant);
 export const canBuy = enabled;
+export const productImage = (...sources) => esc(sources.find(Boolean) || '/mail/assets/merch.webp');
 
 // Browse filters are scoped to a list. A product link includes its source group and
 // filters so a selected SKU cannot silently expand into the rest of the SPU.
@@ -56,15 +57,15 @@ export class ShopBrowse {
   group(scope) {return scope.startsWith('group/')?this.groups().find(g=>g.id===scope.slice(6)):null;}
   matchesGroup(g,p,s) {
     return g.type==='normal'
-      ? (g.categories.includes(p.category)||g.categories.includes(p.subcategory)||g.skuIds.includes(s.id))
+      ? (g.categories.includes(p.categoryId)||g.categories.includes(p.subcategory)||g.skuIds.includes(s.id))
       : p.subtype===g.type;
   }
   candidates(p,scope,filter,buyable=true) {
     const group=this.group(scope);
     if(scope.startsWith('group/')&&!group) return [];
-    if(filter.category&&p.category!==filter.category || filter.sub&&p.subcategory!==filter.sub) return [];
+    if(filter.category&&p.categoryId!==filter.category&&p.category!==filter.category || filter.sub&&p.subcategory!==filter.sub) return [];
     const query=filter.term.trim().toLowerCase();
-    const common=[p.name,p.brand,p.category,p.subcategory,p.subtitle].join(' ').toLowerCase();
+    const common=[p.name,p.brand,p.category,p.productType,p.subcategory,p.subtitle].join(' ').toLowerCase();
     return (p.skus||[]).filter(s=>{
       if(group&&!this.matchesGroup(group,p,s)) return false;
       if(buyable&&!enabled(s) || !s.onSale) return false;
@@ -101,8 +102,8 @@ export class ShopBrowse {
   }
   tile(row,scope) {
     const {p,skus}=row,s=skus[0],range=skus.some(x=>x.price!==s.price);
-    return '<button class="product-tile" data-to="'+esc(this.detailHash(p,s,scope))+'"><div class="product-image"><img loading="lazy" src="'+esc(s.image||p.image)+'" alt="'+esc(p.name)+'"></div><h3>'+esc(p.name)+'</h3><p class="sub">'
-      +esc(p.subtitle)+'</p><div class="tile-bottom"><span class="price"><strong>'+fmt(s.price)+'</strong><small>免疫豆'+(range?'起':'')+'</small></span><small>'+skus.length+' 个规格</small></div></button>';
+    return '<button class="product-tile" data-to="'+esc(this.detailHash(p,s,scope))+'"><div class="product-image"><img loading="lazy" src="'+productImage(s.image,p.image)+'" alt="'+esc(p.name)+'"></div><h3>'+esc(p.name)+'</h3><p class="sub">'
+      +(p.productSource==='platform'?'<span class="self-label">自营</span>':'')+esc(p.subtitle||p.subcategory||p.category)+'</p><div class="tile-bottom"><span class="price"><strong>'+fmt(s.price)+'</strong><small>免疫豆'+(range?'起':'')+'</small></span><small>'+skus.length+' 个规格</small></div></button>';
   }
   catalog(scope) {
     const rows=this.entries(scope);
@@ -111,20 +112,24 @@ export class ShopBrowse {
   }
   searchLink() {return '<button data-to="search" class="search-button">'+icon('search',16)+' 搜索商品、品牌或规格</button>';}
   home() {
-    const s=this.state(), hero=s.products.find(p=>p.id==='flask'), first=hero&&hero.skus.find(enabled);
-    const groupLink=g=>'<button class="category" data-to="group/'+esc(g.id)+'"><i>'+icon(g.icon||'grid-2x2',20)+'</i><span>'+esc(g.name)+'</span></button>';
+    const s=this.state(), hero=s.products.find(p=>p.id==='flask');
+    const showHero=hero?.name==='轻量随行保温杯' && hero.image==='/mail/assets/flask.webp' && hero.skus.some(enabled);
+    const groupLink=g=>'<button class="category" data-to="group/'+esc(g.id)+'"><i>'+(g.iconImage?'<img src="'+esc(g.iconImage)+'" alt="">':icon(g.icon||'grid-2x2',20))+'</i><span>'+esc(g.name)+'</span></button>';
     return '<header class="topbar"><div class="brand"><span class="brand-tile">'+icon('audio-lines',23)+'</span><div class="brand-copy"><strong>听听专家说</strong><span>免疫豆商城</span></div></div><button data-to="wallet" class="wallet-pill">'+icon('coins',15)+' '+fmt(s.balance)+' <span>免疫豆</span></button></header>'
-      +this.searchLink()+(first?'<button class="hero" data-to="product/'+esc(hero.id)+'"><img src="./assets/shop-hero.webp" alt="轻量随行保温杯"><span class="hero-words"><small>本期推荐</small><strong>轻量随行<br>保温杯</strong><span class="hero-cta">去兑换 '+icon('arrow-right',14)+'</span></span></button>':'')
+      +this.searchLink()+(showHero?'<button class="hero" data-to="product/'+esc(hero.id)+'"><img src="./assets/shop-hero.webp" alt="轻量随行保温杯"><span class="hero-words"><small>本期推荐</small><strong>轻量随行<br>保温杯</strong><span class="hero-cta">去兑换 '+icon('arrow-right',14)+'</span></span></button>':'')
       +'<div class="categories">'+this.groups().map(groupLink).join('')+'</div><section id="goods" class="products-section"><div class="section-head"><h2>精选好物</h2></div>'+this.filterTools('home')+this.catalog('home')+'</section>'+this.bar('home');
   }
   categoryPage() {
     const scope='categories',f=this.filter(scope);
     const products=this.state().products.filter(p=>p.skus.some(enabled));
-    const roots=unique(products.map(p=>p.category));
-    const subs=unique(products.filter(p=>p.category===f.category).map(p=>p.subcategory));
+    const roots=this.state().dictionary.category.filter(c=>products.some(p=>p.categoryId===c.id));
+    const active=roots.find(c=>c.id===f.category);
+    const subs=unique(products.filter(p=>p.categoryId===f.category&&p.subcategory!==p.category).map(p=>p.subcategory));
+    if(!active)f.category='';
+    if(!subs.includes(f.sub))f.sub='';
     const select=(action,name,value,active)=>button(action,esc(name),active?'on':'',attr('value',value)+' aria-pressed="'+active+'"');
     return '<div class="pad"><h1>商品分类</h1></div>'+this.searchLink()+'<div class="class-layout"><aside aria-label="一级类目">'
-      +select('root','全部','',!f.category)+roots.map(c=>select('root',c,c,f.category===c)).join('')+'</aside><section class="class-results"><h2>'+esc(f.category||'全部商品')+'</h2>'
+      +select('root','全部','',!f.category)+roots.map(c=>select('root',c.name,c.id,f.category===c.id)).join('')+'</aside><section class="class-results"><h2>'+esc(active?.name||'全部商品')+'</h2>'
       +(subs.length?'<div class="subcategories" aria-label="二级类目">'+select('sub','全部','',!f.sub)+subs.map(c=>select('sub',c,c,f.sub===c)).join('')+'</div>':'')
       +this.filterTools(scope)+this.catalog(scope)+'</section></div>'+this.bar('categories');
   }
@@ -146,15 +151,20 @@ export class ShopBrowse {
     const {p,scope,skus}=ctx;
     this.setSelection(skus,ctx.initial);
     const sku=this.activeSku(skus);
-    return this.header('商品详情',scope)+'<div class="detail-image"><img class="detail-img" src="'+esc(sku?.image||p.image)+'" alt="'+esc(p.name)+'"></div><div class="pad detail-intro">'
-      +(sku?'<span class="price"><strong>'+fmt(sku.price)+'</strong><small>免疫豆</small></span>':'<b>暂不可兑</b>')+'<h1>'+esc(p.name)+'</h1><p class="sub">'+esc(p.subtitle)+'</p></div>'
+    const provider=p.productSource==='platform'?'平台自营 · 专家说发货':'第三方选品 · 迈戈发货';
+    return this.header('商品详情',scope)+'<div class="detail-image"><img class="detail-img" src="'+productImage(sku?.image,p.image)+'" alt="'+esc(p.name)+'"></div><div class="pad detail-intro">'
+      +(sku?'<span class="price"><strong>'+fmt(sku.price)+'</strong><small>免疫豆</small></span>':'<b>暂不可兑</b>')+'<h1>'+esc(p.name)+'</h1><p class="sub">'+esc(p.subtitle||p.subcategory||p.category)+'</p></div>'
       +'<section class="section"><h2>兑换规格</h2>'+button('sheet-select','<span class="grow"><b>'+esc(sku?.variant||'当前条件下无可兑换规格')+'</b><small class="sub">'+skus.length+' 个可选规格</small></span>'+icon('chevron-right',18),'list-row',disabled(!sku))+'</section>'
-      +'<section class="section info-list"><h2>商品与服务</h2><p>'+esc(p.description)+'</p><p>配送范围内包邮。发货前可申请整单退款，发货后按包裹和可退数量申请退货。</p></section>'
+      +'<section class="section info-list"><h2>商品与服务</h2><p>'+esc(p.productType)+' · '+provider+'</p>'+(p.description?'<p class="product-description">'+esc(p.description)+'</p>':'')+'<p>配送范围内包邮。发货前可申请整单退款，发货后按包裹和可退数量申请退货。</p></section>'
       +'<div class="takebar"><button data-to="cart" class="link-icon">'+icon('shopping-cart',19)+'购物车</button>'+button('sheet-cart','加入购物车','soft',disabled(!sku))+button('sheet-buy',sku?'立即兑换':'暂不可兑','primary',disabled(!sku))+'</div>';
   }
   setSelection(skus,initial) {
     const path=location.hash;
     if(this.selectionPath!==path || !skus.some(s=>s.id===this.skuId)) {
+      if(this.selectionPath===path && this.modal.open && this.sheet==='sku'){
+        this.modal.close();
+        this.notice('所选规格暂不可兑，请重新选择');
+      }
       this.selectionPath=path;
       const s=skus.find(s=>s.id===initial)||skus[0];
       this.skuId=s?.id; this.qty=s?.minQty||1;
@@ -217,6 +227,7 @@ export class ShopBrowse {
     const top=this.modal.querySelector('.sheet-scroll')?.scrollTop||0;
     this.openSheet('sku');
     const attrs=sku.attrs||{},dims=Object.keys(attrs);
+    const commonDims=ctx.all.every(s=>dims.every(d=>s.attrs?.[d]) && Object.keys(s.attrs||{}).length===dims.length);
     const searchEnabled=ctx.all.length>=8;
     let optionBlocks='';
     if(searchEnabled&&this.skuSearch){
@@ -227,11 +238,12 @@ export class ShopBrowse {
         const match=ctx.skus.find(s=>s.attrs?.[d]===v&&dims.slice(0,idx).every(k=>s.attrs?.[k]===attrs[k]));
         return button('sku-attr',esc(v),attrs[d]===v?'on':'',attr('dim',d)+' '+attr('value',v)+' '+disabled(!match));
       }).join('')+'</div></fieldset>').join('');
-      if(!dims.length) optionBlocks='<div class="choices sku-block">'+ctx.skus.map(s=>button('sku-hit',esc(s.variant),s.id===sku.id?'on':'',attr('sku',s.id))).join('')+'</div>';
+      if(!dims.length||!commonDims) optionBlocks='<div class="choices sku-block">'+ctx.skus.map(s=>button('sku-hit',esc(s.variant),s.id===sku.id?'on':'',attr('sku',s.id))).join('')+'</div>';
     }
-    this.qty=Math.max(sku.minQty,Math.min(this.qty,sku.stock));
-    this.modal.innerHTML='<div class="sheet-head"><h2>选择规格</h2>'+button('close',icon('x',20),'icon-btn','aria-label="关闭"')+'</div><div class="sheet-top"><img src="'+esc(sku.image||ctx.p.image)+'" alt=""><div><h3>'+esc(ctx.p.name)+'</h3><b class="sku-money">'+money(sku.price)+'</b><small>'+esc(sku.variant)+' · 库存 '+fmt(sku.stock)+'</small></div></div><div class="sheet-scroll">'+(searchEnabled?'<input id="sku-search" name="skuSearch" type="search" placeholder="搜索规格或 SKU 编号" aria-label="搜索规格" value="'+esc(this.skuSearch||'')+'">':'')+optionBlocks+
-    '<div class="row qty-row"><div><b>兑换数量</b><small>'+fmt(sku.minQty)+' 件起兑</small></div><div class="quantity">'+button('sku-minus',icon('minus',14),'','aria-label="减少数量" '+disabled(this.qty<=sku.minQty))+'<span>'+this.qty+'</span>'+button('sku-plus',icon('plus',14),'','aria-label="增加数量" '+disabled(this.qty>=sku.stock))+'</div></div></div><div class="sheet-actions">'+button('sku-submit',this.sheetAction==='cart'?'确认加入购物车':this.sheetAction==='buy'?'确认规格，去兑换':'确定','primary wide')+'</div>';
+    const maxQty=Math.min(sku.stock,999);
+    this.qty=Math.max(sku.minQty,Math.min(this.qty,maxQty));
+    this.modal.innerHTML='<div class="sheet-head"><h2>选择规格</h2>'+button('close',icon('x',20),'icon-btn','aria-label="关闭"')+'</div><div class="sheet-top"><img src="'+productImage(sku.image,ctx.p.image)+'" alt=""><div><h3>'+esc(ctx.p.name)+'</h3><b class="sku-money">'+money(sku.price)+'</b><small>'+esc(sku.variant)+' · 库存 '+fmt(sku.stock)+'</small></div></div><div class="sheet-scroll">'+(searchEnabled?'<input id="sku-search" name="skuSearch" type="search" placeholder="搜索规格或 SKU 编号" aria-label="搜索规格" value="'+esc(this.skuSearch||'')+'">':'')+optionBlocks+
+    '<div class="row qty-row"><div><b>兑换数量</b><small>'+fmt(sku.minQty)+' 件起兑</small></div><div class="quantity">'+button('sku-minus',icon('minus',14),'','aria-label="减少数量" '+disabled(this.qty<=sku.minQty))+'<span>'+this.qty+'</span>'+button('sku-plus',icon('plus',14),'','aria-label="增加数量" '+disabled(this.qty>=maxQty))+'</div></div></div><div class="sheet-actions">'+button('sku-submit',this.sheetAction==='cart'?'确认加入购物车':this.sheetAction==='buy'?'确认规格，去兑换':'确定','primary wide')+'</div>';
     this.modal.querySelector('.sheet-scroll').scrollTop=top;
     if(keepSearch&&active){const input=this.modal.querySelector('#sku-search');input?.focus({preventScroll:true});input?.setSelectionRange(cursor,cursor);}
   }

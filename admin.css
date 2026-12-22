@@ -18,7 +18,8 @@ button{border:0;background:transparent}
 svg{vertical-align:middle;flex:none}
 h1,h2,h3,p,ol,dl,dd{margin:0}
 .sidebar{position:fixed;inset:0 auto 0 0;width:var(--side);background:#fff;border-right:1px solid var(--line);z-index:4}
-#side{height:100%;display:flex;flex-direction:column}
+#side{height:100%;display:flex;flex-direction:column;overflow-y:auto}
+#side .brand{flex-shrink:0}
 .brand{height:85px;display:flex;align-items:center;gap:11px;padding:0 24px}
 .brand>span{height:40px;width:40px;background:#00b674;border-radius:12px;display:grid;place-items:center;color:white}
 .brand b{display:block;font-size:17px;line-height:1.45;color:var(--ink)}
@@ -90,6 +91,22 @@ tr:hover td{background:#fcfdfc}.sub,.product small,.lineitem>div:last-child>smal
 .searchbox{display:flex;align-items:center;gap:7px;padding:0 10px;color:#819087;width:min(260px,100%)}.searchbox input{border:0;outline:0;width:100%;min-width:0;background:transparent;font-size:12px}
 input::placeholder{color:#89978e}.searchbox:focus-within,.field input:focus,.field select:focus,.unit-input:focus-within{outline:0;border-color:#25a775}
 .toolbar select,.field select{padding:0 26px 0 9px;font-size:12px;color:#4f6055}
+.mode-field,.date-range{display:flex;align-items:center;gap:8px;color:#51615a;font-size:12px}
+.mode-field select,.date-range input{border:1px solid #dce4dd;border-radius:7px;height:35px;padding:0 9px;background:white;color:#304a3a;font:inherit}
+.mode-field select{color:var(--brand);font-weight:600}
+.date-range input{min-width:0}
+.log-text{display:block;max-width:300px;white-space:normal;overflow-wrap:anywhere}
+.log-change{padding:8px 0;overflow-wrap:anywhere}
+.log-change+.log-change{border-top:1px solid var(--line);margin-top:5px}
+.log-change h4{margin:0 0 6px;font-size:13px}
+.log-change .details dd{white-space:pre-wrap;min-width:0}
+.notice.refund-warning{background:#fff1e5;color:#8f4723}
+@media(max-width:720px){
+  .pagehead:has(.mode-field){align-items:start;flex-direction:column}
+  .date-range{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+  .date-range span{grid-column:1/-1}
+  .log-text{width:170px}
+}
 .actions{display:flex;align-items:center;gap:10px}
 .blank{min-height:170px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;color:#7b8980;font-size:13px}.blank>svg{color:#9dab9f}
 .account{color:#5b6c60;font-size:13px}.account b{font:650 21px/1 Arial;color:var(--brand);margin:0 3px}
@@ -102,6 +119,10 @@ input::placeholder{color:#89978e}.searchbox:focus-within,.field input:focus,.fie
 .drawer.compact{width:min(430px,100%)}.drawer>header{min-height:62px;padding:0 22px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}.drawer-body{padding:20px 23px 32px;overflow:auto}
 .layer-open{overflow:hidden}.draw-summary{margin-bottom:18px}.draw-summary h2{font:650 22px/1.5 "DIN Alternate",Arial,sans-serif;margin:5px 0}.draw-summary>span:last-child{color:var(--muted);font-size:12px}
 .draw-section{border-top:1px solid var(--line);padding:16px 0}.draw-section h3{margin:0 0 10px;font-size:14px}.lineitem{margin-bottom:13px;gap:12px}.lineitem>div:last-child{text-align:right;white-space:nowrap;font-size:12px}
+.order-item{margin-bottom:14px;border-bottom:1px solid #edf0ee;padding-bottom:12px}
+.order-item .product>div,.order-item .details dd,.draw-summary h2{min-width:0;overflow-wrap:anywhere}
+.order-item .lineitem{margin-bottom:0}.order-item .details{gap:4px;margin-top:8px}
+.order-item .details dd{font-size:12px;font-variant-numeric:tabular-nums}
 .related{border-bottom:1px solid var(--line);padding:8px 0}.related b{font-size:12px}
 .op-form{display:flex;flex-direction:column;gap:12px}.op-form .primary{align-self:flex-start}.field input,.field select{padding:0 10px;width:100%;font-weight:400}.field select{padding-right:23px}
 .partial-fields[hidden]{display:none}.partial-fields{display:grid;gap:10px}
