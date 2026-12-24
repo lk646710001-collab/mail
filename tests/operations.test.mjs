@@ -73,22 +73,24 @@ test('渠道退款金额不符进入待核对，回执不能跨单复用，正�
   function after(n){
     const orderId=d.buy('Buy'+n);
     const {id:afterId}=d.run('after.create',{orderId,...d.item(),reason:'取消',requestId:'After'+n});
-    d.run('after.approve',{afterId});
+    assert.throws(()=>d.run('after.approve',{afterId}),/履约方/);
+    d.run('after.channelApprove',{afterId,channelAfterId:d.state.aftersales[0].channelAfterId});
     return afterId;
   }
   const refundId='RF-1',afterId=after(1);
-  d.run('after.channelRefund',{refundId,afterId,amount:amount-1});
+  const channelAfterId=d.state.aftersales[0].channelAfterId;
+  d.run('after.channelRefund',{refundId,afterId,channelAfterId,amount:amount-1});
   assert.match(d.state.aftersales[0].refundIssue,/待核对/);
   assert.equal(d.state.balance,balance-amount);
-  d.run('after.channelRefund',{refundId,afterId,amount});
+  d.run('after.channelRefund',{refundId,afterId,channelAfterId,amount});
   assert.equal(d.state.aftersales[0].refundIssue,undefined);
   const {auditLog}=d.state;
-  d.run('after.channelRefund',{refundId,afterId,amount});
+  d.run('after.channelRefund',{refundId,afterId,channelAfterId,amount});
   assert.equal(d.state.balance,balance);
   assert.equal(d.state.auditLog.length,auditLog.length);
   assert.equal(d.state.auditLog[0].category,'退款');
   const second=after(2);
-  assert.throws(()=>d.run('after.channelRefund',{refundId,afterId:second,amount}),/关联其他/);
+  assert.throws(()=>d.run('after.channelRefund',{refundId,afterId:second,amount,channelAfterId:d.state.aftersales[0].channelAfterId}),/关联其他/);
   assert.equal(d.state.balance,balance-amount);
 });
 

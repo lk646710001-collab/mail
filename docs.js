@@ -12,7 +12,13 @@ document.querySelector('[data-view="'+view+'"]').setAttribute('aria-current','pa
 document.querySelector('.brand-symbol').innerHTML=icon('audio-lines');
 if (isStatic) document.querySelector('#environment-label').textContent='静态演示';
 
-const fulfillment = '\n| 自营实物 | 运营自建规格，维护基价和库存。模拟扣豆占库后，后台登记发货、办理售后。 |\n| 迈戈选品 | 模拟下一单正常接单、超时待核实或明确拒单。暂扣和占库后，成功转实扣，拒单释放。超时只查原单，保持占用直至结果明确。 |\n| 售后与核对 | 模拟回传物流和退款，核对退款编号和应退豆数。差异进入待核对，调价、上下架、退款等操作可查日志。 |\n| 正式系统 | 演示数据和编码均为样例。认证、账本、渠道查询、库存及退款需真实联调，按第 10 节核对异常、幂等和跨日差异。 |';
+const fulfillment = `
+| 商品编码 | 编辑页核对平台 SPU 和 SKU，迈戈选品同时保留外部编码。重新选入时恢复映射。 |
+| 兑换库存 | 下单先暂扣库存。自营扣豆成功后实扣库存。迈戈订单未决时保留占用，成功转实扣，确认取消或拒单后释放。 |
+| 物流和售后 | 后台按履约方核对，迈戈售后只读。H5 展示统一进度。自营发货满七天自动收货，未结售后暂停。主动收货时的售后处理见第 5.2 节。 |
+| 订单示例 | 后台和 H5 均提供八种状态的只读订单示例。示例不参与账务和库存计算。 |
+| 核对与导出 | 按平台单号、渠道单号或 UID 查订单，导出筛选结果。按日期、UID 和类型核对明细及平台收支。 |
+| 正式系统 | 需对接用户中心、账本和迈戈。实时同步、原子占库、回调补查与收货并发见第 8.6 至 8.8 节。第 10 节给出验收方法。 |`;
 const demo = isStatic ? {
   id:'demo', title:'静态演示实现',
   body:'工作台、H5 商城、运营后台和方案页均由静态文件提供。演示使用模拟商品、账户和历史订单。\n\n| 模块 | 本次实现 |\n|---|---|\n| 数据存储 | 浏览器通过 IndexedDB 保存本次演示的商品、订单、免疫豆流水和售后记录，刷新页面后可继续操作。清除此站点的浏览器数据会重置演示进度。 |\n| 订单联动 | 在同一浏览器的同一用户配置中，从工作台分别打开 H5 和后台，可以观察下单、发货和退豆的更新。不同浏览器、设备和独立隐私会话各自使用模拟账户。 |' + fulfillment
@@ -27,9 +33,9 @@ const diagram=`<figure class="system-map">
   <div class="map-pair">
     <div><b>专家说用户中心</b><small>登录与业务认证</small></div>
     <div><b>专家说免疫豆账本</b><small>直接扣豆、暂扣、确认、释放、退豆</small></div>
-    <div><b>渠道适配器</b><small>对接迈戈及其他供应商</small><small>商品、订单履约、退货售后</small></div>
+    <div><b>渠道适配器</b><small>迈戈库存与价格同步</small><small>下单、物流查询、售后回传</small></div>
   </div>
-  <figcaption>自营直接扣豆并占库，由专家说发货。迈戈先暂扣并占库，成功转实扣，拒单释放，超时只查原单。</figcaption>
+  <figcaption>统一暂扣库存，兑换成功转实扣，未成交取消或明确失败后释放。自营直接扣豆，迈戈先暂扣豆数，未决按原单查证。</figcaption>
 </figure>`;
 
 async function read() {
@@ -45,6 +51,10 @@ async function read() {
   const draw=s=>{
     const host=document.createElement('div');
     host.innerHTML=marked.parse(s.body);
+    for (const heading of host.querySelectorAll('h3')) {
+      const number=heading.textContent.match(/^(\d+)\.(\d+)\s/);
+      if(number) heading.id='s'+number[1]+'-'+number[2];
+    }
     host.querySelectorAll('pre > code.language-mermaid').forEach((code,i)=>{
       const pre=code.parentElement;
       if (/^sequenceDiagram\b/.test(code.textContent.trim())) {
@@ -54,6 +64,13 @@ async function read() {
         pre.outerHTML=sequenceFigure(code.textContent,s.id+'-diagram-'+i,name);
       } else {
         pre.outerHTML=diagram;
+      }
+    });
+    host.querySelectorAll('#s5-1 + p + table, #s5-2 + table').forEach(table=>{
+      table.classList.add('state-transitions');
+      const labels=[...table.tHead.rows[0].cells].map(th=>th.textContent);
+      for (const row of table.tBodies[0].rows) {
+        for (const cell of row.cells) cell.dataset.label=labels[cell.cellIndex];
       }
     });
     host.querySelectorAll('table').forEach(table=>{

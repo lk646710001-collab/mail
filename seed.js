@@ -1,4 +1,5 @@
-import {buildOffers,upgradeCatalog} from './catalog.js';
+import {buildOffers,upgradeCatalog,updateSummaries,productCodes} from './catalog.js';
+import {demoUid} from './fulfillment.js';
 
 const catalog = [
   ['flask', '轻量随行保温杯', '500 mL · 双层真空锁温', '居家生活', 'physical', 1280, 136, 326, ['鼠尾草绿 · 500 mL', '云雾白 · 500 mL'], '轻盈的不锈钢杯身搭配旋拧密封杯盖，适合通勤、阅读和短途出行。'],
@@ -48,7 +49,7 @@ export function createLegacySeed(now = Date.now()) {
     const completed = status === 'completed';
     if (shipped) events.push({title: '商品已发出', time: date(days - 0.2)});
     if (completed) events.push({title: p.kind === 'card' ? '卡券已发放' : '已确认收货', time: date(days - 0.5)});
-    return {id: orderId, channelId: 'MG' + orderId.slice(2), source, status, kind: p.kind, customer: '林晓',
+    return {id: orderId, channelId: 'MG' + orderId.slice(2), source, status, kind: p.kind, uid:demoUid,
       items: [{productId:id, name:p.name, image:p.image, variant:p.variants[0], price:p.price, qty:1, refundedQty:0}],
       total:p.price, refunded:0, createdAt, updatedAt: events.at(-1).time, address:p.kind === 'physical' ? {...address} : null, account:'',
       shipment:shipped ? {carrier:'顺丰速运', tracking:'SFDEMO300100' + i} : null,
@@ -72,6 +73,91 @@ export function createLegacySeed(now = Date.now()) {
     requests:{}};
 }
 
+// Keep previews out of the persisted order book and the fulfillment queue.
+export function orderExamples({demoStartedAt, uid}) {
+  const cases = [
+    ['confirming', 'maige', 'flask', 1],
+    ['pending_ship', 'platform', 'mug', 12],
+    ['shipped', 'maige', 'backpack', 36],
+    ['processing', 'maige', 'topup', 48],
+    ['completed', 'platform', 'lamp', 72],
+    ['refunded', 'platform', 'earbuds', 96],
+    ['failed', 'maige', 'headphones', 120],
+    ['cancelled', 'maige', 'flask', 144],
+  ];
+  return cases.map(([status, fulfillment, productId, hours], index) => {
+    const [, name,,, kind, total,,, variants] = catalog.find(row => row[0] === productId);
+    const date = (minutes=0) => new Date(demoStartedAt - hours*3600000 + minutes*60000).toISOString();
+    const createdAt = date(), serial = '0' + (index+1);
+    const payment = status==='confirming'?'held':['cancelled','failed'].includes(status)?'released':'paid';
+    const channel = fulfillment==='maige', refunded = status==='refunded';
+    const subtype = kind==='recharge'?'topup':'physical';
+    const item = {productId:'EXAMPLE-'+productId, skuId:'EXAMPLE-SKU-'+serial, name,
+      image:'/mail/assets/'+productId+'.webp', variant:variants[0], subtype, qty:1, refundedQty:refunded?1:0,
+      productSource:channel?'channel':'platform', price:total, basePrice:total/20, salePrice:total/20,
+      ratio:20, rule:{mode:'percent',value:0}};
+    const timeline = [{time:createdAt, title:payment==='paid'?'兑换成功，免疫豆已扣除':'已暂扣免疫豆，正在确认订单'}];
+    const step = (minutes,title) => ({time:date(minutes),title});
+    let shipment = null;
+    if (status==='shipped' || status==='completed') {
+      const events = [step(60,'顺丰速运已揽收'),step(180,'包裹已到达上海转运中心')];
+      if (status==='completed') events.push(step(1440,'包裹已签收'));
+      shipment = {carrier:'顺丰速运', tracking:'SFDEMO8800'+serial, events, updatedAt:events.at(-1).time};
+      timeline.push(events[0]);
+      if (status==='completed') timeline.push(step(1500,'已确认收货'));
+    }
+    if (status==='processing') timeline.push(step(1,'充值已受理，等待到账'));
+    if (refunded) timeline.push(step(20,'已提交整单退款申请'), step(45,'退款成功，免疫豆已退回'));
+    if (status==='failed') timeline.push(step(2,'兑换失败，已释放暂扣的免疫豆'));
+    if (status==='cancelled') timeline.push(step(1,'用户申请取消兑换'),step(2,'订单已取消，已释放暂扣的免疫豆和库存'));
+    return {isSample:true, id:'EX-SAMPLE-'+serial, channelId:channel && payment==='paid'?'MG-SAMPLE-'+serial:null,
+      source:'native', fulfillment, uid, status, kind, subtype, payment, stockStatus:payment==='paid'?'deducted':payment, items:[item], total,
+      refunded:refunded?total:0, createdAt, updatedAt:timeline.at(-1).time, shipment, delivery:null, timeline,
+      account:kind==='recharge'?'13800000018':'',
+      address:kind==='physical'?{name:'林晓',phone:'13800000018',region:'上海市 浦东新区',detail:'锦绣路 88 号 2 栋 801 室'}:null};
+  });
+}
+
 export function createSeed(now = Date.now()) {
-  return upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true});
+  const s=upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true});
+  s.demoStartedAt=now;
+  const image='/mail/assets/mug.webp',name='专家说纪念杯',variant='奶油白 · 350 mL';
+  const p={id:'SP-DEMO-MUG',productSource:'platform',source:'平台自营',brand:'专家说',
+    category:'居家生活',categoryId:'home',subcategory:'居家生活',productTypeId:'physical',productType:'实物配送',
+    kind:'physical',subtype:'physical',sort:120,redeemed:2,name,image,subtitle:'专家说定制款',description:'陶瓷杯身，适合日常饮用。',
+    skus:[{id:'SK-DEMO-MUG',skuId:'SK-DEMO-MUG',variant,attrs:{规格:variant},stock:50,basePrice:32,
+      image,minQty:1,freeShipping:true,rule:null,onSale:true}]};
+  s.products.push(p);
+  updateSummaries(s);
+  const sk=p.skus[0];
+  const item={productId:p.id,skuId:sk.id,...productCodes(p,sk),variant,name,image,price:sk.price,qty:1,refundedQty:0,productSource:'platform',
+    basePrice:sk.basePrice,salePrice:sk.salePrice,rule:sk.effectiveRule,ratio:s.settings.ratio,subtype:p.subtype};
+  for(const [i,status] of ['pending_ship','shipped'].entries()){
+    const createdAt=new Date(now-(i*48+2)*3600000).toISOString();
+    const updatedAt=i?new Date(now-86400000).toISOString():createdAt;
+    const o={id:'EX-DEMO-SP0'+(i+1),channelId:null,source:'native',fulfillment:'platform',payment:'paid',
+      status,stockStatus:'deducted',kind:'physical',subtype:'physical',uid:s.uid,items:[{...item}],total:sk.price,refunded:0,createdAt,updatedAt,
+      address:{...s.addresses[0]},account:'',shipment:null,delivery:null,timeline:[{title:'兑换成功，免疫豆已扣除',time:createdAt}]};
+    if(i){
+      const events=[{time:updatedAt,title:'平台已登记发货 · 中通快递'}];
+      o.shipment={carrier:'中通快递',tracking:'ZTDEMO2002',events,updatedAt,shippedAt:updatedAt};
+      o.timeline.push(...events);
+      const requestedAt=new Date(now-3600000).toISOString();
+      s.aftersales.push({id:'AS-DEMO-SP02',uid:s.uid,orderId:o.id,status:'requested',createdAt:requestedAt,updatedAt:requestedAt,
+        requiresReturn:true,productId:p.id,skuId:sk.id,variant,qty:1,amount:sk.price,reason:'收到的商品有破损',
+        items:[{productId:p.id,skuId:sk.id,variant,qty:1}],note:'',timeline:[{time:requestedAt,title:'已提交售后申请'}]});
+    }
+    s.orders.push(o);
+    s.ledger.push({id:'LS-DEMO-SP0'+(i+1),uid:s.uid,orderId:o.id,kind:'debit',amount:-sk.price,delta:-sk.price,
+      held:0,title:'商品兑换 · '+name,createdAt});
+  }
+  s.ledger.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  let balance=s.balance;
+  for(const row of s.ledger){
+    row.balance=balance;
+    if(row.kind==='opening')row.delta=row.amount=balance;
+    balance-=row.delta;
+  }
+  s.orders.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  return s;
 }

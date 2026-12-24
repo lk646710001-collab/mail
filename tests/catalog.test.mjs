@@ -92,8 +92,8 @@ test('迈戈选品保留渠道映射和独立计价基价，渠道停售拦截�
   assert.equal(o.items[0].channelSkuId,skuId);
   assert.equal(o.items[0].channelPrice,48);
   assert.equal(o.items[0].basePrice,50);
-  assert.throws(()=>d.run('order.ship',{orderId}),/履约方/);
-  d.run('order.channelShip',{orderId,carrier:'顺丰',tracking:'DEMO1'});
+  assert.throws(()=>d.run('order.ship',{orderId}),/只能同步/);
+  assert.throws(()=>d.run('order.channelShip',{orderId,carrier:'顺丰',tracking:'DEMO1'}),/不可手填/);
   override(null);
   assert.equal(selected().price,960);
   assert.equal(d.state.orders[0].total,1000);
@@ -104,7 +104,7 @@ test('旧版存档升级保留历史订单与账户，取消人工豆价覆盖',
   s.schemaVersion=2;
   s.products[0].skus[0].legacyPrice=9;
   const upgraded=migrateState(s);
-  assert.equal(upgraded.schemaVersion,4);
+  assert.equal(upgraded.schemaVersion,6);
   assert.equal(upgraded.balance,s.balance);
   assert.deepEqual(upgraded.orders,s.orders);
   assert.equal(upgraded.products[0].skus[0].legacyPrice,undefined);

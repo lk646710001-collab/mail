@@ -1,5 +1,7 @@
 import { connect, act, esc, icon } from './shared.js';
 import { createCatalogAdmin } from './admin-catalog.js';
+import { ledgerSummary } from './ledger.js';
+import { activeAfter, receiptDueAt } from './fulfillment.js';
 
 const $ = selector => document.querySelector(selector);
 const fmt = value => Number(value || 0).toLocaleString('zh-CN');
@@ -12,7 +14,7 @@ const labels = {
   pending_ship:['待发货','amber'], shipped:['待收货','blue'],completed:['已完成','green'],
   refunded:['已退豆','gray'], processing:['待交付','amber'],requested:['待审核','amber'],
   awaiting_return:['待用户寄回','blue'],returned:['待签收退豆','amber'],approved:['待退豆','amber'],
-  rejected:['已驳回','red'],cancelled:['已撤销','gray'],physical:['实物商品','gray'],
+  rejected:['已驳回','red'],cancelled:['已取消','gray'],withdrawn:['已撤销','gray'],closed:['已关闭','gray'],physical:['实物商品','gray'],
   card:['卡券','violet'],recharge:['账号直充','blue']
 };
 const groups = [
@@ -22,8 +24,9 @@ const groups = [
   ['dictionary','基础数据字典','database'], ['logs','操作日志','history']
 ];
 let state, view, focus, channelPicker=false, period=7, busy=false, toastTimer, forceFocus=false;
-const newFilters = (status='') => ({q:'',status,source:'',fulfillment:'',category:'',from:'',to:''});
+const newFilters = (status='') => ({q:'',uid:'',status,source:'',fulfillment:'',category:'',from:'',to:''});
 let filters = newFilters();
+let showExamples=true;
 const catalogAdmin=createCatalogAdmin({state:()=>state,act,notify,refresh:paintMain});
 function readRoute(){
   const [raw='overview', params=''] = location.hash.slice(1).split('?');
@@ -46,7 +49,7 @@ const orderLink = id=> link('orders','focus='+encodeURIComponent(id));
 const afterLink = id=> link('aftersales','focus='+encodeURIComponent(id));
 const sum = (rows,get)=>rows.reduce((v,r)=>v+Number(get(r)||0),0);
 const byLatest = list=>[...list].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
-const charged = o => !['confirming','failed'].includes(o.status);
+const charged = o => !['confirming','failed','cancelled'].includes(o.status);
 function localDay(value){
   const d=new Date(value);
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
@@ -59,9 +62,10 @@ const openAfter = a => ['requested','approved','returned'].includes(a.status);
 const matches = values => values.some(v=>String(v??'').toLowerCase().includes(filters.q.trim().toLowerCase()));
 const isPlatform = order => order?.fulfillment==='platform';
 const fulfillmentName = order => isPlatform(order)?'平台自营':'迈戈履约';
-const fulfillmentFilter = ['fulfillment',[['','全部履约方'],['platform','平台自营'],['maige','迈戈履约']]];
+const channels=[['','全部'],['platform','自营'],['maige','迈戈']];
+const channelNumber=o=>o.channelId||(isPlatform(o)?'—':o.status==='confirming'?'待核实':!charged(o)?'未生成':'未记录');
 const matchesFulfillment = order => !filters.fulfillment || (order && (order.fulfillment||'maige')===filters.fulfillment);
-const itemKeywords = item => [item.name,item.variant,item.skuId,item.channelSkuId];
+const itemKeywords = item => [item.name,item.variant,item.skuId,item.platformSpuId,item.platformSkuId,item.channelSpuId,item.channelSkuId];
 const requestedLines = a => a.items?.length?a.items:[a];
 const originalItem = (order,line) => order?.items.find(item=>line.skuId && item.skuId
   ? item.skuId===line.skuId : item.productId===line.productId && item.variant===line.variant);
@@ -123,61 +127,143 @@ function table(headers,rows){
   return rows.length ? `<div class="table-scroll"><table><thead><tr>${headers.map(h=>`<th>${text(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : blank();
 }
 function ordersTable(orders,compact=false){
-  const cols=compact?['兑换订单','兑换商品','实扣豆数','订单状态','操作']:['平台订单','兑换商品','兑换用户','履约方 / 渠道单号','实扣豆数','订单状态','操作'];
+  const cols=compact?['兑换订单','兑换商品','实扣豆数','订单状态','操作']:['平台订单号','渠道订单号','兑换用户 UID','兑换商品','实扣豆数','订单状态','操作'];
   return table(cols,orders.map(o=>[
-    `<a class="order-id" href="${orderLink(o.id)}">${text(o.id)}</a><small class="sub">${date(o.createdAt,true)}</small>`,
+    `<a class="order-id" href="${orderLink(o.id)}">${text(o.id)}</a><small class="sub">${date(o.createdAt,true)}${o.isSample?'<span class="sample-mark">示例</span>':''}</small>`,
+    ...(!compact?[`<span class="order-id">${text(channelNumber(o))}</span><small class="sub">${fulfillmentName(o)}</small>`,
+      `${text(o.uid)}<small class="sub">${o.source==='legacy'?'历史 H5':'专家说 H5'}</small>`]:[]),
     productVisual(o.items[0],o.items.length>1?'共 '+o.items.length+' 款商品':o.items[0].variant),
-    ...(!compact?[`${text(o.customer)}<small class="sub">${o.source==='legacy'?'历史 H5':'专家说 H5'}</small>`,
-      fulfillmentName(o)+(o.channelId?`<small class="sub">${text(o.channelId)}</small>`:'')]:[]),
     charged(o)?`<b class="num">${fmt(o.total)}</b>`:`<b>0</b><small class="sub">${o.status==='confirming'?'暂扣':'已释放'} ${fmt(o.total)} 豆</small>`,badge(o.status),
-    `<a class="link" href="${orderLink(o.id)}">${o.status==='confirming'?'查询原单':o.status==='pending_ship'&&isPlatform(o)?'处理发货':['pending_ship','processing'].includes(o.status)?'查看履约':'查看详情'}</a>`]));
+    `<a class="link" href="${orderLink(o.id)}">${o.isSample?'查看示例':o.status==='confirming'?'查询原单':o.status==='pending_ship'&&isPlatform(o)?'处理发货':o.shipment?'查看物流':['pending_ship','processing'].includes(o.status)?'查看履约':'查看详情'}</a>`]));
 }
 function overview(){
   return head('运营概览','商城交易、商品供应与售后进度',`<a class="secondary" href="/mail/shop.html">${icon('store',16)}查看商城</a>`)+statistics()+
     `<div class="overview-mid">${trend()}${workQueue()}</div><section class="panel"><div class="panel-head"><h2>最近兑换订单</h2><a class="link" href="#orders">全部订单 ${icon('arrow-right',14)}</a></div>${ordersTable(byLatest(state.orders).slice(0,5),true)}</section>`;
 }
-function toolbar(placeholder, fields=[],dateLabel=''){
+function toolbar(placeholder, fields=[],dateLabel='',extra=''){
   const dates=dateLabel?`<div class="date-range"><span>${dateLabel}</span>
     <input type="date" aria-label="${dateLabel}起" data-filter="from" value="${text(filters.from)}" max="${text(filters.to)}">
     至<input type="date" aria-label="${dateLabel}止" data-filter="to" value="${text(filters.to)}" min="${text(filters.from)}"></div>`:'';
   return `<div class="toolbar"><label class="searchbox">${icon('search',16)}<input type="search" id="filterq" aria-label="搜索" placeholder="${text(placeholder)}" value="${text(filters.q)}"></label>
     ${fields.map(([k,opts])=>`<select data-filter="${k}" aria-label="${text(opts[0][1])}">${options(opts,filters[k])}</select>`).join('')}
-    ${dates}${Object.values(filters).some(Boolean)?btn('清除筛选','clear','','link'):''}</div>`;
+    ${extra}${dates}${Object.entries(filters).some(([key,v])=>key!=='fulfillment'&&v)?btn('清除筛选','clear','','link'):''}</div>`;
 }
 const labelOptions=(keys,first)=>[['',first],...keys.map(k=>[k,labels[k][0]])];
 function listPanel(title,n,tbar,body){
   return `<section class="panel"><div class="panel-head"><h2>${title}<small>${fmt(n)} 条</small></h2></div>${tbar}${body}</section>`;
 }
+function channelPanel(label,candidates,getOrder,tools,render,allowExport=false){
+  const rows=candidates.filter(row=>matchesFulfillment(getOrder(row)));
+  const tabs=channels.map(([key,name])=>{
+    const count=key?candidates.filter(row=>getOrder(row)?.fulfillment===key).length:candidates.length;
+    return `<button type="button" data-cmd="channel" data-id="${key}" aria-pressed="${key===filters.fulfillment}">${name+label}<span>${fmt(count)}</span></button>`;
+  }).join('');
+  const examples=allowExport?filteredOrders(state.orderExamples||[]).filter(matchesFulfillment):[];
+  const download=allowExport?`<div class="order-tools">
+    <label><input type="checkbox" id="show-examples" ${showExamples?'checked':''}>显示示例 (${examples.length})</label>
+    <button type="button" class="secondary" data-cmd="export" title="仅导出实际订单" ${rows.length?'':'disabled'}>${icon('file-text',15)}导出订单</button>
+  </div>`:'';
+  return `<section class="panel channel-list"><div class="channel-head"><div class="channel-tabs" role="group" aria-label="履约方">${tabs}</div>${download}</div>${tools}${render(showExamples?rows.concat(examples):rows)}</section>`;
+}
+function filteredOrders(orders=state.orders){
+  return byLatest(orders).filter(o=>matchesDate(o)&&(!filters.status||o.status===filters.status)&&(!filters.source||o.source===filters.source)
+    &&matches([o.id,o.channelId,o.uid,o.shipment?.tracking,...o.items.flatMap(itemKeywords)]));
+}
 function ordersView(){
-  const rows=byLatest(state.orders).filter(o=>matchesDate(o)&&matchesFulfillment(o)&&(!filters.status||o.status===filters.status)&&(!filters.source||o.source===filters.source)
-    &&matches([o.id,o.channelId,o.customer,...o.items.flatMap(itemKeywords)]));
-  const tools=toolbar('订单号、渠道单号、用户或 SKU',[
-    ['status',labelOptions(['confirming','failed','pending_ship','shipped','completed','processing','refunded'],'全部订单状态')],
-    fulfillmentFilter,['source',[['','全部下单端'],['native','专家说 H5'],['legacy','历史 H5']]]
+  const tools=toolbar('平台或渠道单号、UID、商品、快递单号',[
+    ['status',labelOptions(['confirming','failed','cancelled','pending_ship','shipped','completed','processing','refunded'],'全部订单状态')],
+    ['source',[['','全部下单端'],['native','专家说 H5'],['legacy','历史 H5']]]
   ],'下单日期');
   const modes=[['success','正常接单'],['timeout','超时待核实'],['failed','明确拒单']];
-  const simulator=`<label class="mode-field">${icon('network',16)} 下一笔迈戈订单模拟<select id="channel-mode">${options(modes,state.channelMode||'success')}</select></label>`;
-  return head('兑换订单','查看实物与虚拟订单的兑换、履约及退款进度',simulator)+listPanel('订单列表',rows.length,tools,ordersTable(rows));
+  const simulator=filters.fulfillment==='platform'?'':`<label class="mode-field">${icon('network',16)} 下一笔迈戈订单模拟<select id="channel-mode">${options(modes,state.channelMode||'success')}</select></label>`;
+  return head('兑换订单','查看兑换记录、履约及退款进度',simulator)+channelPanel('订单',filteredOrders(),o=>o,tools,ordersTable,true);
+}
+function csvCell(value){
+  // Protect spreadsheet readers from formula interpretation and long ID rounding.
+  const raw=String(value??'').replace(/[\r\n]+/g,' ');
+  const safe=/^[\s\u0000-\u001f]*[=+\-@＝＋－＠]|^0\d+$|^\d{16,}$/.test(raw)?"'"+raw:raw;
+  return '"'+safe.replaceAll('"','""')+'"';
+}
+async function exportOrders(){
+  const orders=filteredOrders().filter(matchesFulfillment);
+  if(!orders.length||busy)return;
+  const rows=[['平台订单号','渠道订单号','履约方','UID','下单时间','订单状态','兑换商品与规格','数量','下单豆数','实扣豆数','累计退豆','承运商','物流单号']];
+  for(const o of orders)rows.push([o.id,o.channelId,fulfillmentName(o),o.uid,date(o.createdAt),labels[o.status]?.[0]||o.status,
+    o.items.map(i=>i.name+' · '+i.variant+' × '+i.qty+' ('+(i.platformSkuId||i.skuId)+')').join(' / '),
+    sum(o.items,i=>i.qty),o.total,charged(o)?o.total:0,o.refunded,o.shipment?.carrier,o.shipment?.tracking]);
+  const csv='\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.download='兑换订单-'+channels.find(([key])=>key===filters.fulfillment)[1]+'-'+localDay(new Date())+'.csv';
+  busy=true;
+  try{
+    await act('order.export',{orderIds:orders.map(o=>o.id)});
+    a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    notify('已导出 '+fmt(orders.length)+' 笔订单');
+  }catch(err){notify(err.message||'订单导出失败');}
+  finally{busy=false;}
 }
 function afterView(){
   const orders=new Map(state.orders.map(o=>[o.id,o]));
   const rows=byLatest(state.aftersales).filter(a=>{
     const o=orders.get(a.orderId);
-    return matchesFulfillment(o)&&(!filters.status||(filters.status==='refund_issue'?a.refundIssue:a.status===filters.status))
-      &&matches([a.id,a.orderId,a.reason,a.refundId,a.pendingRefundId,o?.channelId,...requestedLines(a).flatMap(line=>itemKeywords(originalItem(o,line)||line))]);
+    return (!filters.status||(filters.status==='refund_issue'?a.refundIssue:a.status===filters.status))
+      && matches([a.id,a.channelAfterId,a.orderId,a.uid,o?.uid,a.reason,a.refundId,a.pendingRefundId,o?.channelId,...requestedLines(a).flatMap(line=>itemKeywords(originalItem(o,line)||line))]);
   });
-  const tools=toolbar('售后单号、订单号、退款编号或 SKU',[['status',labelOptions(['refund_issue','requested','awaiting_return','returned','approved','refunded','rejected','cancelled'],'全部售后状态')],fulfillmentFilter]);
-  return head('售后管理','审核退货申请，核对回寄物流与退豆结果')+listPanel('售后申请',rows.length,tools,table(['售后单号','关联订单','申请原因','预计退豆','售后状态','操作'],rows.map(a=>[
-    `<a class="order-id" href="${afterLink(a.id)}">${text(a.id)}</a><small class="sub">${date(a.createdAt,true)}</small>`,
-    `<a class="order-id" href="${orderLink(a.orderId)}">${text(a.orderId)}</a><small class="sub">${orders.has(a.orderId)?fulfillmentName(orders.get(a.orderId)):''}</small>`,text(a.reason),fmt(a.amount),badge(a.refundIssue?'refund_issue':a.status),
-    `<a href="${afterLink(a.id)}" class="link">${openAfter(a)?'处理申请':'查看详情'}</a>`])));
+  const tools=toolbar('售后单号、订单号、UID、退款编号或 SKU',[['status',labelOptions(['refund_issue','requested','awaiting_return','returned','approved','refunded','rejected','cancelled','closed'],'全部售后状态').map(([key,title])=>[key,key==='cancelled'?'已撤销':title])]]);
+  const render=list=>table(['平台售后单号','渠道售后单号','关联订单','用户 UID','申请原因','退豆数','售后状态','操作'],list.map(a=>{
+    const o=orders.get(a.orderId),platform=isPlatform(o);
+    return [
+      `<a class="order-id" href="${afterLink(a.id)}">${text(a.id)}</a><small class="sub">${date(a.createdAt,true)}</small>`,
+      `<span class="order-id">${text(a.channelAfterId||(platform?'—':'待同步'))}</span><small class="sub">${platform?'平台自营':'迈戈处理'}</small>`,
+      `<a class="order-id" href="${orderLink(a.orderId)}">${text(a.orderId)}</a><small class="sub">${text(o?.channelId)}</small>`,
+      text(a.uid||o?.uid),`<span class="after-reason">${text(a.reason)}</span>`,fmt(a.amount),badge(a.refundIssue?'refund_issue':a.status==='cancelled'?'withdrawn':a.status),
+      `<a href="${afterLink(a.id)}" class="link">${platform&&openAfter(a)?'处理申请':'查看详情'}</a>`];
+  }));
+  return head('售后管理','自营售后由平台处理，迈戈售后同步渠道进度')+channelPanel('售后',rows,a=>orders.get(a.orderId),tools,render);
+}
+const ledgerTypes={opening:'期初余额',hold:'兑换暂扣',debit:'兑换扣豆',release:'释放暂扣',refund:'售后退豆'};
+function ledgerDates(days, today=new Date()){
+  if(!days)return {from:'',to:''};
+  const start=new Date(today);
+  start.setDate(start.getDate()-days+1);
+  return {from:localDay(start),to:localDay(today)};
+}
+function ledgerOverview(rows,tools){
+  const {income,expense,net,debits,refunds}=ledgerSummary(rows);
+  const presets=[[0,'全部'],[1,'今天'],[7,'近 7 天'],[30,'近 30 天']].map(([days,label])=>{
+    const range=ledgerDates(days), active=range.from===filters.from && range.to===filters.to;
+    return `<button type="button" data-cmd="ledger-period" data-id="${days}" class="${active?'active':''}" aria-pressed="${active}">${label}</button>`;
+  }).join('');
+  const metrics=[
+    ['平台收入',income,'兑换扣豆 '+fmt(debits)+' 笔','income'],
+    ['平台支出',expense,'售后退豆 '+fmt(refunds)+' 笔','expense'],
+    ['净收入',net,'收入减去支出','net']
+  ];
+  return `<section class="panel ledger-overview">
+    <div class="panel-head"><h2>平台收支</h2><div class="segments" role="group" aria-label="记账时间范围">${presets}</div></div>
+    ${tools}
+    <div class="ledger-metrics" aria-live="polite">${metrics.map(([label,value,note,key])=>
+      `<div><p>${label}</p><strong class="num ${key}">${fmt(value)}</strong> 豆<small>${note}</small></div>`).join('')}</div>
+  </section>`;
 }
 function ledgerView(){
-  const rows=byLatest(state.ledger).filter(l=>matches([l.id,l.orderId,l.title])&&(!filters.status||({debit:l.delta<0,credit:l.delta>0,unchanged:l.delta===0})[filters.status]));
-  const tools=toolbar('搜索流水号、订单号或摘要',[['status',[['','全部变动'],['credit','可用增加'],['debit','可用减少'],['unchanged','可用不变']]]]);
-  return head('免疫豆明细','林晓的免疫豆账户及关联交易',`<span class="account">可用余额 <b>${fmt(state.balance)}</b> 豆 · 暂扣 <b>${fmt(state.held)}</b> 豆</span>`)+listPanel('账户流水',rows.length,tools,table(['流水号','交易摘要','关联兑换单','可用变动','可用余额','暂扣余额','记账时间'],rows.map(l=>[
-    `<span class="num">${text(l.id)}</span>`,text(l.title),l.orderId?`<a class="order-id" href="${orderLink(l.orderId)}">${text(l.orderId)}</a>`:'—',
-    `<b class="num ${l.delta>0?'income':''}">${l.delta>0?'+':''}${fmt(l.delta)}</b>`,fmt(l.balance),fmt(l.held),date(l.createdAt)])));
+  const rows=byLatest(state.ledger).filter(l=>matchesDate(l)&&matches([l.id,l.orderId,l.title,l.uid,l.afterId])&&(!filters.status||l.kind===filters.status)
+    &&(!filters.uid.trim()||String(l.uid)===filters.uid.trim()));
+  const uidSearch=`<label class="searchbox uid-search">UID<input type="search" id="filteruid" aria-label="用户 UID" placeholder="输入完整用户 UID" value="${text(filters.uid)}"></label>`;
+  const tools=toolbar('流水号、订单号、售后单号或摘要',[['status',[['','全部交易类型'],...Object.entries(ledgerTypes)]]],'记账日期',uidSearch);
+  const signed=n=>`<b class="num ${n>0?'income':''}">${n>0?'+':''}${fmt(n)}</b>`;
+  const uid=state.ledger[0]?.uid;
+  const balance=`<span class="account">UID ${text(uid)} · 可用 <b>${fmt(state.balance)}</b> 豆 · 暂扣 <b>${fmt(state.held)}</b> 豆</span>`;
+  return head('免疫豆明细','按筛选结果统计平台收支，期初余额、暂扣和释放不计入收支',uid&&!state.ledger.some(l=>l.uid!==uid)&&(!filters.uid||filters.uid.trim()===String(uid))?balance:'')+
+    ledgerOverview(rows,tools)+
+    listPanel('用户账户流水',rows.length,'',table(['流水号','用户 UID','交易类型','关联订单','交易豆数','可用变动','可用余额','暂扣余额','记账时间'],rows.map(l=>[
+      `<span class="num">${text(l.id)}</span>`,text(l.uid),
+      `<strong>${text(ledgerTypes[l.kind]||'其他')}</strong><small class="sub ledger-title">${text(l.title)}</small>`,
+      (l.orderId?`<a class="order-id" href="${orderLink(l.orderId)}">${text(l.orderId)}</a>`:'—')+
+      (l.afterId?`<a class="sub" href="${afterLink(l.afterId)}">${text(l.afterId)}</a>`:''),
+      signed(l.amount),signed(l.delta),fmt(l.balance),fmt(l.held),date(l.createdAt)])));
 }
 function logsView(){
   const logs=state.auditLog||[];
@@ -186,7 +272,7 @@ function logsView(){
     &&matches([l.id,l.actor,l.action,l.target,l.summary,...l.changes.flatMap(c=>[c.label,c.before,c.after])]));
   const tools=toolbar('操作人、对象、摘要或变更内容',[['category',[['','全部类别'],...categories.map(c=>[c,c])]]],'操作日期');
   const body=table(['操作时间','操作人','类别','操作对象','变更摘要','详情'],rows.map(l=>[
-    date(l.createdAt),text(l.actor),text(l.category),`<span class="log-text">${text(l.target)}</span>`,
+    date(l.createdAt)+(l.isSample?'<small class="sample-mark">示例</small>':''),text(l.actor),text(l.category),`<span class="log-text">${text(l.target)}</span>`,
     `<span class="log-text">${text(l.summary)}</span>`,
     `<a class="link" href="#logs?focus=${encodeURIComponent(l.id)}">查看变更</a>`
   ]));
@@ -195,22 +281,33 @@ function logsView(){
 function logContent(l){
   const details=dl([['操作时间',date(l.createdAt)],['操作人',text(l.actor)],['类别',text(l.category)],['操作',text(l.action)],['操作对象',text(l.target)],['摘要',text(l.summary)],['记录编号',text(l.id)]]);
   const changeRows=l.changes.map(c=>`<section class="log-change"><h4>${text(c.label)}</h4>${dl([['变更前',text(c.before)||'（空）'],['变更后',text(c.after)||'（空）']])}</section>`).join('');
-  return block('操作信息',details)+block('变更明细',changeRows||'<p class="notice">本次操作无字段变更记录。</p>');
+  return block(l.isSample?'操作信息 · 示例':'操作信息',details)+block('变更明细',changeRows||'<p class="notice">本次操作无字段变更记录。</p>');
 }
 function paintMain(){
   if(!state)return;
   const views={overview,products:()=>catalogAdmin.renderProducts(channelPicker,filters.status),groups:catalogAdmin.renderGroups,orders:ordersView,aftersales:afterView,ledger:ledgerView,settings:catalogAdmin.renderSettings,dictionary:catalogAdmin.renderDictionary,logs:logsView};
   $('#main').innerHTML=views[view||'overview']();
 }
-function paint(){
+function paint(keepCatalogFilters=false){
   if(!state)return;
   const active=document.activeElement;
-  const keepQuery=active?.id==='filterq';
+  const form=keepCatalogFilters&&view==='products'&&$('.catalog-filter');
+  const draft=form?new FormData(form):null;
+  const focused=form&&form.contains(active)?active.name:'';
+  const keepQuery=['filterq','filteruid'].includes(active?.id);
   const queryPos=keepQuery?active.selectionStart:0;
   $('#side').innerHTML=nav();
   $('#crumb').textContent=groups.find(([key])=>key===view)?.[1]||'运营概览';
   paintMain();
-  if(keepQuery){const input=$('#filterq');input?.focus();input?.setSelectionRange(queryPos,queryPos);}
+  if(draft){
+    const fields=$('.catalog-filter')?.elements;
+    for(const [name,value] of draft)if(fields?.[name])fields[name].value=value;
+    if(focused&&fields?.[focused]){
+      fields[focused].focus({preventScroll:true});
+      if(active.type==='search')fields[focused].setSelectionRange(active.selectionStart,active.selectionEnd);
+    }
+  }
+  if(keepQuery){const input=$('#'+active.id);input?.focus();input?.setSelectionRange(queryPos,queryPos);}
   paintLayer();
 }
 function timeline(events=[]){
@@ -225,8 +322,8 @@ function formOpen(action,id){return `<form class="op-form" data-action="${action
 function fulfillmentRows(o){
   const rows=[['履约方',fulfillmentName(o)]];
   if(!isPlatform(o)){
-    rows.push(['渠道单号',text(o.channelId||(o.status==='confirming'?'待核实':o.status==='failed'?'未生成':'未记录'))]);
-    if(!charged(o))rows.push(['渠道回执',o.status==='confirming'?'响应超时，等待查单':'明确拒单（模拟）']);
+    rows.push(['渠道单号',text(o.channelId||(o.status==='confirming'?'待核实':!charged(o)?'未生成':'未记录'))]);
+    if(!charged(o))rows.push(['渠道回执',o.status==='confirming'?'响应超时，等待查单':o.status==='cancelled'?'撤销成功（模拟）':'明确拒单（模拟）']);
     else if(o.channelId&&o.items.some(item=>item.channelSkuId))rows.push(['渠道回执','已接单（模拟）']);
   }
   return rows;
@@ -236,7 +333,10 @@ function orderItem(item,request,settled=true){
   const quantity=qty?'× '+fmt(qty):'按核准豆额';
   const details=[];
   if(item.productSource)details.push(['商品来源',item.productSource==='platform'?'平台自建':'迈戈选品']);
-  if(item.skuId)details.push(['商城 SKU',text(item.skuId)]);
+  if(item.platformSpuId)details.push(['平台 SPU',text(item.platformSpuId)]);
+  if(item.platformSkuId)details.push(['平台 SKU',text(item.platformSkuId)]);
+  else if(item.skuId&&!item.channelSkuId)details.push(['规格编号',text(item.skuId)]);
+  if(item.channelSpuId)details.push(['渠道 SPU',text(item.channelSpuId)]);
   if(item.channelSkuId)details.push(['渠道 SKU',text(item.channelSkuId)]);
   if(Number.isFinite(item.channelPrice))details.push(['渠道基价','¥'+item.channelPrice.toFixed(2)]);
   if(Number.isFinite(item.basePrice)&&Number.isFinite(item.rule?.value)){
@@ -252,8 +352,9 @@ function orderItem(item,request,settled=true){
 }
 function orderContent(o){
   const platform=isPlatform(o);
-  let content=`<div class="draw-summary">${badge(o.status)}<h2>${text(o.id)}</h2><span>平台订单 · ${text(o.customer)} · ${date(o.createdAt)}</span></div>`;
-  if(o.status==='confirming'){
+  let content=`<div class="draw-summary">${badge(o.status)}<h2>${text(o.id)}</h2><span>平台订单 · UID ${text(o.uid)} · ${date(o.createdAt)}</span></div>`;
+  if(o.isSample)content+='<p class="notice">只读示例，不计入交易统计与订单导出。</p>';
+  if(o.status==='confirming'&&!o.isSample){
     content+=block('按平台原单号查单',formOpen('order.resolve',o.id)+
       `<p class="notice">迈戈响应超时，已暂扣 ${fmt(o.total)} 豆。查单只核实原单，不会再次下单。</p>`+
       fieldSelect('模拟查单结果','outcome',[['unknown','仍待核实，保持暂扣'],['success','确认已接单，转实扣'],['failed','确认拒单，释放暂扣']],'unknown')+
@@ -261,64 +362,82 @@ function orderContent(o){
   }
   const amounts=charged(o)?[['实扣豆数',fmt(o.total)+' 豆'],['累计退豆',fmt(o.refunded)+' 豆']]
     :[[o.status==='confirming'?'暂扣豆数':'已释放豆数',fmt(o.total)+' 豆'],['实扣豆数','0 豆']];
+  if(o.stockStatus)amounts.push(['兑换库存',{held:'已暂扣',deducted:'已实扣',released:'已释放'}[o.stockStatus]]);
   content+=block('兑换商品',o.items.map(p=>orderItem(p,null,charged(o))).join('')+dl(amounts));
   content+=block('履约信息',dl([['下单端',o.source==='legacy'?'历史 H5 订单':'专家说 H5'],...fulfillmentRows(o),['交付类型',text(labels[o.kind]?.[0]||o.kind)],
     ...(o.address?[['收件人',text(o.address.name)+' · '+text(o.address.phone)],['收货地址',text(o.address.region+' '+o.address.detail)]]:[]),
     ...(o.account?[['充值账号',text(o.account).replace(/(\d{3})\d{4}(\d{4})/,'$1****$2')]]:[]),
-    ...(o.shipment?[['配送信息',text(o.shipment.carrier)+' · '+text(o.shipment.tracking)]]:[]),
     ...(o.delivery?.outcome?[['交付结果',text({partial:'部分到账，待核实',success:'已到账',failed:'交付失败',resolve_partial:'部分退豆已处理'}[o.delivery.outcome]||o.delivery.outcome)]]:[])]));
-  const pending=state.aftersales.some(a=>a.orderId===o.id&&!['rejected','cancelled','refunded'].includes(a.status));
-  if(o.status==='pending_ship'&&!pending)content+=block(platform?'自营发货':'模拟迈戈发货回传',
-    formOpen(platform?'order.ship':'order.channelShip',o.id)+fieldSelect('承运商','carrier',['顺丰速运','中通快递','圆通速递','京东物流','邮政 EMS'].map(c=>[c,c]),'顺丰速运')+
-    field('物流单号','tracking','required maxlength="48" placeholder="填写本次发货的物流单号"')+
-    `<button class="primary" type="submit">${platform?'确认发货':'模拟回传物流'}</button></form>`);
-  if(o.status==='pending_ship'&&pending)content+='<p class="notice">本单有进行中的售后，暂缓发货。</p>';
-  if(o.status==='processing'&&!pending){
-    const outcomes=o.delivery?.outcome==='partial'?[['success','已补充全部到账'],['resolve_partial','核准部分退豆']]:[['success','全部到账'],['failed','全部失败并退豆'],['partial','部分到账，待核实']];
-    content+=block('模拟迈戈充值回传',formOpen('order.deliver',o.id)+fieldSelect('交付结果','outcome',outcomes,outcomes[0][0])+`<div class="partial-fields" hidden>${field('核准退豆数','refundAmount','type="number" min="1" step="1" max="'+(o.total-1)+'"')+field('核实依据','note','maxlength="180" placeholder="填写核准未履约部分的依据"')}</div><button class="primary" type="submit">模拟回传交付结果</button></form>`);
+  const pending=state.aftersales.some(a=>a.orderId===o.id&&activeAfter(a));
+  const due=receiptDueAt(o);
+  if(due&&o.status==='shipped')content+=block('自动收货',dl([['发货满 7 天',date(due)],['当前进度',pending?'售后处理中，暂停自动收货':'到期自动确认收货']]));
+  if(o.receiptMethod)content+=block('收货信息',dl([['确认方式',o.receiptMethod==='automatic'?'系统自动确认':'用户确认'],['确认时间',date(o.receivedAt)]]));
+  if(o.kind==='physical'&&charged(o)){
+    const shipment=o.shipment;
+    const refresh=!o.isSample&&!platform&&o.channelId&&o.status!=='refunded'?btn('刷新物流','refreshShipment',o.id,'link','refresh-cw'):'';
+    if(shipment){
+      const transport=dl([['承运商',text(shipment.carrier)],['运单号',text(shipment.tracking)],['信息来源',platform?'平台登记':'迈戈同步（模拟）'],
+        ...(shipment.updatedAt?[['最近更新',date(shipment.updatedAt)]]:[])]);
+      const events=shipment.events?.length?timeline(shipment.events):'<p class="notice">暂无物流轨迹</p>';
+      content+=block('物流详情',transport+`<div class="tracking-title">物流轨迹${refresh}</div>`+events);
+    }else if(o.status==='pending_ship'&&platform&&!pending&&!o.isSample){
+      content+=block('自营发货',formOpen('order.ship',o.id)+
+        field('承运商','carrier','list="carrier-options" required maxlength="40" placeholder="填写或选择承运商"')+
+        '<datalist id="carrier-options">'+['顺丰速运','中通快递','圆通速递','京东物流','邮政 EMS'].map(c=>`<option value="${c}"></option>`).join('')+'</datalist>'+
+        field('物流单号','tracking','required maxlength="60" placeholder="填写快递单号"')+
+        '<button class="primary" type="submit">确认发货</button></form>');
+    }else if(o.status==='pending_ship'){
+      content+=block('物流详情',`<div class="notice tracking-wait">${pending?'本单有进行中的售后，暂缓发货。':platform?'等待平台发货':'等待迈戈同步物流（模拟）'}${refresh}</div>`);
+    }
   }
   const afters=state.aftersales.filter(a=>a.orderId===o.id);
-  if(afters.length)content+=block('关联售后',afters.map(a=>`<a class="related" href="${afterLink(a.id)}"><b>${text(a.id)}</b>${badge(a.status)}</a>`).join(''));
+  if(afters.length)content+=block('关联售后',afters.map(a=>`<a class="related" href="${afterLink(a.id)}"><b>${text(a.id)}</b>${badge(a.status==='cancelled'?'withdrawn':a.status)}</a>`).join(''));
   return content+block('订单动态',timeline(o.timeline));
 }
 function afterContent(a){
   const o=orderBy(a.orderId);
-  let content=`<div class="draw-summary">${badge(a.status)}<h2>${text(a.id)}</h2><span>${date(a.createdAt)}</span></div>`;
+  let content=`<div class="draw-summary">${badge(a.refundIssue?'refund_issue':a.status==='cancelled'?'withdrawn':a.status)}<h2>${text(a.id)}</h2><span>UID ${text(a.uid||o?.uid)} · ${date(a.createdAt)}</span></div>`;
   const items=requestedLines(a).map(line=>{
     const item=originalItem(o,line);
     return item?orderItem(item,line):`<p class="notice">${text(line.productId)} · ${text(line.variant)}（原订单行未找到）</p>`;
   }).join('');
-  content+=block('售后商品',items+dl([['平台订单',`<a class="link" href="${orderLink(a.orderId)}">${text(a.orderId)}</a>`],...(o?fulfillmentRows(o):[])]));
-  content+=block('售后信息',dl([['申请原因',text(a.reason)],[a.status==='refunded'?'已退豆数':'预计退豆',fmt(a.amount)+' 豆'],['是否寄回',a.requiresReturn?'需寄回商品':'无需寄回'],...(a.tracking?[['回寄物流',text(a.carrier)+' · '+text(a.tracking)]]:[]),...(a.note?[['处理备注',text(a.note)]]:[])]));
+  content+=block('售后商品',items+dl([['平台订单',`<a class="link" href="${orderLink(a.orderId)}">${text(a.orderId)}</a>`],...(o?fulfillmentRows(o):[]),...(a.channelAfterId?[['渠道售后单号',text(a.channelAfterId)]]:[])]));
+  content+=block('售后信息',dl([['申请原因',text(a.reason)],[a.status==='refunded'?'已退豆数':activeAfter(a)?'预计退豆':'申请豆数',fmt(a.amount)+' 豆'],['是否寄回',a.tracking?'已寄回':a.requiresReturn&&activeAfter(a)?'需寄回商品':'无需寄回'],...(a.tracking?[['回寄物流',text(a.carrier)+' · '+text(a.tracking)]]:[]),...(a.note?[['处理备注',text(a.note)]]:[])]));
+  if(a.status==='closed')return content+block('关闭信息',dl([['关闭原因',text(a.closeReason)],['关闭时间',date(a.closedAt)]]))+block('售后动态',timeline(a.timeline));
   if(a.refundId)content+=block('退款回执',dl([['渠道退款编号',text(a.refundId)]]));
   if(!o)return content+'<p class="notice">关联订单缺失，暂时无法处理售后。</p>'+block('售后动态',timeline(a.timeline));
-  if(a.status==='requested'){
-    content+=block('审核操作',formOpen('after.review',a.id)+fieldSelect('审核结果','decision',[['approve','同意申请'],['reject','驳回申请']],'approve')+field('处理备注','note','maxlength="180" placeholder="驳回申请时请填写原因"')+'<button class="primary" type="submit">提交审核</button></form>');
-  }
-  if(['approved','returned'].includes(a.status)){
-    const platform=isPlatform(o);
-    const title=platform?(a.status==='returned'?'核实寄回并退豆':'办理退豆'):'模拟迈戈退款回传';
-    const channelFields=platform?'':field('渠道退款编号','refundId','required maxlength="80"',a.pendingRefundId||'MG-RF-'+a.id)+
-      field('回传退豆数','amount','type="number" min="0" step="1" required',a.amount);
-    content+=block(title,formOpen(platform?'after.refund':'after.channelRefund',a.id)+
-      (a.refundIssue?`<p class="notice refund-warning" role="alert">退款待核对 · ${text(a.refundIssue)}</p>`:'')+
-      `<p class="notice">${platform?'确认后':'渠道退款编号和金额核对通过后'}将退回 ${fmt(a.amount)} 免疫豆到原账户。</p>`+channelFields+
-      field('处理备注','note','maxlength="180" placeholder="可填写核准记录"')+
-      `<button class="primary" type="submit">${platform?'确认退豆':'模拟回传并核对退款'}</button></form>`);
+  if(!isPlatform(o)){
+    content+='<p class="notice">迈戈处理并回传售后进度（模拟）</p>';
+    if(a.refundIssue)content+=`<p class="notice refund-warning">${text(a.refundIssue)}</p>`;
+  }else{
+    const note=field('处理备注','note','maxlength="180" placeholder="填写处理意见，驳回时必填"',a.note||'');
+    const save='<button type="submit" class="secondary" data-note formnovalidate>保存备注</button>';
+    if(a.status==='requested'){
+      content+=block('审核操作',formOpen('after.review',a.id)+fieldSelect('审核结果','decision',[['approve','同意申请'],['reject','驳回申请']],'approve')+
+        note+`<div class="actions"><button class="primary" type="submit">提交审核</button>${save}</div></form>`);
+    }else if(['approved','returned'].includes(a.status)){
+      content+=block(a.status==='returned'?'核实寄回并退豆':'办理退豆',formOpen('after.refund',a.id)+
+        `<p class="notice">${a.status==='returned'?'请先核实退件已签收且验收通过。':''}确认后将退回 ${fmt(a.amount)} 免疫豆到原账户。</p>${note}<div class="actions"><button class="primary" type="submit">${a.status==='returned'?'验收通过并退豆':'确认退豆'}</button>${save}</div></form>`);
+    }else{
+      content+=block('处理记录',formOpen('after.note',a.id)+note+save+'</form>');
+    }
   }
   return content+block('售后动态',timeline(a.timeline));
 }
 function paintLayer(){
   let title,content,compact=false;
   if(focus&&view==='orders'){
-    const o=orderBy(focus);title='兑换订单详情';content=o?orderContent(o):blank('未找到这笔兑换订单');
+    const o=orderBy(focus)||state.orderExamples?.find(row=>row.id===focus);
+    title=o?.isSample?'兑换订单详情 · 示例':'兑换订单详情';content=o?orderContent(o):blank('未找到这笔兑换订单');
   } else if(focus&&view==='aftersales'){
     const a=state.aftersales.find(a=>a.id===focus);title='售后详情';content=a?afterContent(a):blank('未找到这笔售后申请');
   } else if(focus&&view==='logs'){
     const l=state.auditLog?.find(l=>l.id===focus);title='日志详情';content=l?logContent(l):blank('未找到这条操作记录');
   }
   const layer=$('#layer');document.body.classList.toggle('layer-open',Boolean(title));
-  if(!title){layer.innerHTML='';return;}
+  if(!title){layer.innerHTML='';delete layer.dataset.record;return;}
+  const record=view+':'+focus, sameRecord=layer.dataset.record===record;
+  layer.dataset.record=record;
   // Preserve in-flight text entry when another device pushes a new state.
   const prior=layer.querySelector('.op-form'), priorKey=prior&&prior.dataset.action+prior.dataset.id;
   const draft=prior?new FormData(prior):null;
@@ -333,8 +452,8 @@ function paintLayer(){
     }
     toggleFormFields(next);
     if(activeName)next.elements[activeName]?.focus({preventScroll:true});
-    layer.querySelector('.drawer-body').scrollTop=scroll;
   } else if(forceFocus){layer.querySelector('[aria-label=关闭]')?.focus({preventScroll:true});}
+  if(sameRecord)layer.querySelector('.drawer-body').scrollTop=scroll;
   forceFocus=false;
 }
 function closeLayer(){
@@ -342,27 +461,45 @@ function closeLayer(){
 }
 function toggleFormFields(form){
   if(!form)return;
-  if(form.dataset.action==='order.deliver'){
-    const partial=form.elements.outcome.value==='resolve_partial';
-    form.querySelector('.partial-fields').hidden=!partial;
-    form.elements.refundAmount.required=partial;form.elements.note.required=partial;
-  }
   if(form.dataset.action==='after.review')form.elements.note.required=form.elements.decision.value==='reject';
 }
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-cmd]');if(!el)return;
   const {cmd,id}=el.dataset;
   if(cmd==='period'){period=Number(id);paintMain();}
+  if(cmd==='ledger-period'){Object.assign(filters,ledgerDates(Number(id)));paintMain();}
   if(cmd==='menu')document.body.classList.toggle('nav-open');
   if(cmd==='close')closeLayer();
-  if(cmd==='clear'){filters=newFilters();if(location.hash.includes('?')&&!channelPicker)location.hash='#'+view;else paintMain();}
+  if(cmd==='channel'){filters.fulfillment=id;paintMain();}
+  if(cmd==='export')await exportOrders();
+  if(cmd==='refreshShipment'&&!busy){
+    el.disabled=busy=true;
+    try{
+      await act('channel.refresh',{orderId:id});
+      notify('已查询迈戈物流（模拟）');
+    }catch(err){notify(err.message||'物流查询失败');}
+    finally{el.disabled=busy=false;}
+  }
+  if(cmd==='clear'){
+    filters={...newFilters(),fulfillment:filters.fulfillment};
+    if(location.hash.includes('?')&&!channelPicker)location.hash='#'+view;else paintMain();
+  }
 });
 $('#mobile-scrim').addEventListener('click',()=>document.body.classList.remove('nav-open'));
 document.addEventListener('input',e=>{
-  if(e.target.id==='filterq'){filters.q=e.target.value;const pos=e.target.selectionStart;paintMain();$('#filterq').focus();$('#filterq').setSelectionRange(pos,pos);}
+  const el=e.target;
+  if(el.id==='filterq'||el.id==='filteruid'){
+    filters[el.id==='filterq'?'q':'uid']=el.value;
+    const pos=el.selectionStart;
+    paintMain();
+    const input=$('#'+el.id);input.focus();input.setSelectionRange(pos,pos);
+  }
 });
 document.addEventListener('change',async e=>{
   const el=e.target;
+  if(el.id==='show-examples'){
+    showExamples=el.checked;paintMain();$('#show-examples').focus({preventScroll:true});return;
+  }
   if(el.id==='channel-mode'){
     el.disabled=true;
     try{
@@ -384,24 +521,19 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeLayer();docume
 document.addEventListener('submit',async e=>{
   const form=e.target; if(!form.matches('.op-form'))return; e.preventDefault(); if(busy)return;
   const data=Object.fromEntries(new FormData(form));
-  let type=form.dataset.action;
+  let type=e.submitter?.hasAttribute('data-note')?'after.note':form.dataset.action;
   if(!type)return;
   const id=form.dataset.id;
   let args={};
   if(type==='order.resolve')args={orderId:id,outcome:data.outcome};
-  if(type==='order.ship'||type==='order.channelShip')args={orderId:id,carrier:data.carrier,tracking:data.tracking.trim()};
-  if(type==='order.deliver')args={orderId:id,outcome:data.outcome,...(data.outcome==='resolve_partial'?{refundAmount:Number(data.refundAmount),note:data.note.trim()}:{})};
+  if(type==='order.ship')args={orderId:id,carrier:data.carrier.trim(),tracking:data.tracking.trim()};
   if(type==='after.review'){type='after.'+data.decision;args={afterId:id,note:data.note.trim()};}
-  if(type==='after.refund'||type==='after.channelRefund')args={afterId:id,note:data.note.trim()};
-  if(type==='after.channelRefund')Object.assign(args,{refundId:data.refundId.trim(),amount:Number(data.amount)});
-  busy=true;const submit=form.querySelector('[type=submit]');if(submit)submit.disabled=true;
+  if(type==='after.refund'||type==='after.note')args={afterId:id,note:data.note.trim()};
+  busy=true;const submit=e.submitter;if(submit)submit.disabled=true;
   try{
     await act(type,args);
-    const issue=type==='after.channelRefund'&&state.aftersales.find(a=>a.id===id)?.refundIssue;
-    if(issue){
-      notify('退款待核对，尚未退豆');
-      $('.refund-warning')?.scrollIntoView({block:'nearest'});
-    }else if(type==='order.resolve'&&args.outcome==='unknown')notify('原单仍待核实，暂扣保持不变');
+    if(type==='order.resolve'&&args.outcome==='unknown')notify('原单仍待核实，暂扣保持不变');
+    else if(type==='after.note')notify('已保存处理备注');
     else notify('已保存，商城数据已同步');
   }
   catch(err){notify(err.message||'操作未完成，请重试');}
@@ -409,4 +541,4 @@ document.addEventListener('submit',async e=>{
 });
 window.addEventListener('hashchange',()=>{forceFocus=true;readRoute();});
 readRoute();
-connect(s=>{state=s;paint();}).catch(err=>{if(!state)$('#main').innerHTML='<p class="loading">'+text(err.message)+'</p>';});
+connect(s=>{state=s;paint(true);}).catch(err=>{if(!state)$('#main').innerHTML='<p class="loading">'+text(err.message)+'</p>';});

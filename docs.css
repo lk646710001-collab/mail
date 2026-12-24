@@ -7,3 +7,13 @@
 .system-map .map-pair{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:0;background:none;border:0}
 .map-pair>div{padding:10px 6px;border-top:2px solid #8fb8a3;background:#f3f8f5}
 @media(max-width:850px){.system-map .map-pair{grid-template-columns:1fr;gap:6px}}
+.reader article h3[id]{scroll-margin-top:16px}
+@media(max-width:650px){
+  .reader table.state-transitions{min-width:0;display:block}
+  .state-transitions thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  .state-transitions tbody,.state-transitions tr{display:block}
+  .reader .state-transitions td{display:block;padding:6px 10px;border:0}
+  .reader .state-transitions td:first-child{background:#edf6f0;font-weight:650;color:#183429}
+  .reader .state-transitions td:not(:first-child)::before{content:attr(data-label);display:block;font-size:12px;color:#526961}
+  .state-transitions tr+tr{margin-top:12px;border-top:1px solid var(--line)}
+}

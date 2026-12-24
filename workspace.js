@@ -15,7 +15,7 @@ function paintMetrics(s) {
   const today = new Date().toLocaleDateString('zh-CN');
   const list = [
     ['在架商品',s.products.filter(p=>p.onSale).length,'款','package','mint','products?status=on'],
-    ['今日兑换订单',s.orders.filter(o=>new Date(o.createdAt).toLocaleDateString('zh-CN')===today).length,'笔','shopping-bag','blue','orders'],
+    ['今日兑换订单',s.orders.filter(o=>!['confirming','failed'].includes(o.status)&&new Date(o.createdAt).toLocaleDateString('zh-CN')===today).length,'笔','shopping-bag','blue','orders'],
     ['待发货订单',s.orders.filter(o=>o.status==='pending_ship').length,'笔','truck','amber','orders?status=pending_ship'],
     ['待处理售后',s.aftersales.filter(a=>['requested','returned','approved'].includes(a.status)).length,'笔','rotate-ccw','violet','aftersales']
   ];

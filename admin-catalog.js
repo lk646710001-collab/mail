@@ -1,6 +1,7 @@
 import { esc, icon } from './shared.js';
-import { productEditor, readImage } from './admin-product.js';
+import { productEditor, readImage, codePair } from './admin-product.js';
 import { templates, references } from './dictionary.js';
+import { channelLookup, matchesCodes } from './catalog-search.js';
 
 const fmt = n => Number(n || 0).toLocaleString('zh-CN');
 const money = n => Number.isFinite(Number(n)) ? '¥' + Number(n).toFixed(2) : '—';
@@ -36,9 +37,8 @@ const stamp = value => value ? new Date(value).toLocaleString('zh-CN',{month:'2-
 const heading = (label,extra='') => '<div class="panel-head"><h2>'+label+'</h2>'+extra+'</div>';
 
 // Aggregation is deliberately after SKU filtering; stock and price must match the same row.
-function matchesSku(p,s,f) {
-  const key=(f.q||'').toLowerCase().trim();
-  return (!key||[p.name,p.id,p.productId,p.offerId,idOf(s),s.variant].some(v=>String(v||'').toLowerCase().includes(key)))
+function matchesSku(p,s,f,lookup) {
+  return matchesCodes(p,s,f,lookup)
     &&(!f.brand||p.brand===f.brand)&&(!f.category||p.categoryId===f.category)&&(!f.productTypeId||p.productTypeId===f.productTypeId)
     &&rangeMatch(s.basePrice,f.baseMin,f.baseMax)&&rangeMatch(s.price,f.beanMin,f.beanMax)&&rangeMatch(s.stock,f.stockMin,f.stockMax)
     &&(!f.channel||(f.channel==='on')===s.channelOnSale)
@@ -49,15 +49,17 @@ function matchesSku(p,s,f) {
 
 export function createCatalogAdmin({state,act,notify,refresh}) {
   const selected=new Set(), expanded={local:new Set(),channel:new Set()};
-  let channelFilter={},localFilter={},page=1,size=20,advanced=false,lastArea='',dialogDraft,submitting=false;
+  let channelFilter={},localFilter={},removedFilter={},page=1,size=20,advanced=false,lastArea='',dialogDraft,submitting=false;
   const layer=document.createElement('dialog');
   layer.className='catalog-dialog';document.body.append(layer);
   layer.setAttribute('aria-labelledby','catalog-dialog-title');
   const source=()=>state().channelOffers||[];
-  const owned=()=>state().products||[];
+  const owned=()=>state().products.filter(p=>!p.removedAt).map(p=>({...p,skus:p.skus.filter(k=>!k.removedAt)}));
+  const removed=()=>state().products.filter(p=>p.removedAt).map(p=>p.removalSnapshot).sort((a,b)=>b.removedAt.localeCompare(a.removedAt));
   const allSkus=products=>products.flatMap(p=>(p.skus||[]).map(s=>({p,s})));
   const findSku=(id,products=source())=>allSkus(products).find(({s})=>idOf(s)===id);
-  const filtered=(products,f)=>products.map(p=>({p,skus:(p.skus||[]).filter(s=>matchesSku(p,s,f))})).filter(row=>row.skus.length);
+  const lookupSku=f=>channelLookup(state().products,source(),f);
+  const filtered=(products,f,lookup=lookupSku(f))=>products.map(p=>({p,skus:p.skus.filter(s=>matchesSku(p,s,f,lookup))})).filter(row=>row.skus.length);
   const choices=(values,first)=>[['',first],...sorted(values).map(v=>[v,v])];
   const dictionaryChoices=kind=>state().dictionary[kind].map(row=>[row.id,row.name+(row.enabled?'':'（停用）')]);
   const allCategories=()=>dictionaryChoices('category');
@@ -107,9 +109,10 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
       (refs.length?'<p class="c-summary">'+refs.join(' · ')+'。停用后保留已有商品和关联，暂停新增选用。</p>':'')+
       footer('保存'+label)+'</form>');
   }
-  function filterForm(channel) {
-    const f=channel?channelFilter:localFilter,products=channel?source():owned();
-    const common=input('q','商品或编号',f.q,'type="search" placeholder="名称、SPU 或 SKU 编号"')+
+  function filterForm(channel,archive) {
+    const f=channel?channelFilter:archive?removedFilter:localFilter,products=channel?source():owned();
+    const common=input('q','商品或编号',f.q,'type="search" placeholder="名称、SPU 或 SKU 编号" title="支持平台和迈戈的 SPU、SKU 编码"')+
+      input('channelSku','第三方 SKU（迈戈）',f.channelSku,'type="search" placeholder="输入迈戈 SKU" autocomplete="off" spellcheck="false"')+
       select('category','经营类目',[['','全部类目'],...allCategories()],f.category)+
       select('productTypeId','商品类型',[['','全部类型'],...dictionaryChoices('productType')],f.productTypeId);
     const details=select('brand','品牌',choices(products.map(p=>p.brand),'全部品牌'),f.brand)+
@@ -117,51 +120,139 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
       select('imported','选入状态',[['','全部规格'],['no','未选入'],['yes','已选入']],f.imported)+
       rangeInputs('base','渠道基价（元）',f,'0.01')+rangeInputs('bean','预计豆价（豆）',f,'1')+rangeInputs('stock','库存（件）',f,'1');
     return '<form class="catalog-filter" data-cform="filters"><div class="catalog-fields">'+common+
-      (channel?'':select('origin','商品来源',[['','全部来源'],['platform','平台自营'],['channel','迈戈选品']],f.origin)+
+      (channel||archive?'':select('origin','商品来源',[['','全部来源'],['platform','平台自营'],['channel','迈戈选品']],f.origin)+
       select('local','规格状态',[['','全部状态'],['on','在售'],['off','未在售']],f.local))+'</div>'+
       (channel?'<div class="catalog-fields extra"'+(advanced?'':' hidden')+'>'+details+'</div>':'')+'<div class="catalog-filter-actions"><button class="primary" type="submit">'+icon('search',15)+' 查询</button>'+dataButton('reset','重置','','secondary')+(channel?dataButton('advanced',advanced?'收起筛选':'更多筛选'):'')+'</div></form>';
   }
   const box=(type,id,checked,label)=>'<input type="checkbox" class="catalog-check" aria-label="'+esc(label)+'" data-pick="'+type+'" data-id="'+esc(id)+'"'+(checked?' checked':'')+'>';
+  function skuSummary(p,skus,archive=false){
+    if(p.productSource!=='channel')return '';
+    const codes=skus.map(s=>s.channelSkuId).filter(Boolean);
+    if(!codes.length)return '<small class="c-warn">SKU 未映射</small>';
+    const code='<code>'+esc(codes[0])+'</code>';
+    const more=codes.length>1?(archive?dataButton('snapshot','共 '+codes.length+' 个',p.id):
+      dataButton('expand','共 '+codes.length+' 个',p.id||p.productId,'link','aria-label="展开或收起迈戈 SKU"')):'';
+    return '<div class="channel-sku"><span>迈戈 SKU</span>'+code+more+'</div>';
+  }
+  function lookupSummary(hit,rows,channel){
+    if(!hit)return '';
+    const {s,p,state:kind}=hit;
+    if(kind==='missing')return '<div class="sku-check" role="status">当前商品库和迈戈选品池均未找到该 SKU</div>';
+    if(kind==='partial')return !rows.length&&!channel?'<div class="sku-check" role="status">当前列表无匹配规格'+
+      dataButton('findChannelSku','去迈戈选品池查询',hit.key)+'</div>':'';
+    const stocked=kind==='stock',removed=kind==='removed';
+    const label=stocked?'在库':removed?'已移除':'未选入';
+    const sale=!s.channelOnSale?'渠道停售':!s.onSale?'已下架':s.eligible?'在售':'暂不可售';
+    const action=stocked?dataButton('skuEdit','管理规格',idOf(s)):
+      channel?'':dataButton('findChannelSku',removed?'重新选品':'去选品',s.channelSkuId);
+    return '<div class="sku-check" role="status">'+status(label,stocked?'green':removed?'gray':'amber')+
+      '<code>'+esc(s.channelSkuId)+'</code><strong>'+esc(p.name)+'</strong><span>'+esc(s.variant)+'</span>'+
+      (stocked?'<span>'+sale+' · 可用库存 '+fmt(s.stock)+'</span>':'')+action+'</div>';
+  }
   function skuTable(p,skus,channel) {
     const rows=skus.map(s=>{
       const id=idOf(s),why=s.reasons||[];
       const label=!s.onSale?'已下架':s.eligible?'在售':'暂不可售';
-      const stateCell=channel&&!s.imported?status('未选入'):status((channel?'已选 · ':'')+label,s.onSale&&s.eligible?'green':'amber');
-      return cells([...(channel?[box('sku',id,selected.has(id),'选择规格 '+s.variant)]:[]),'<b>'+esc(s.variant)+'</b><small class="sub">'+esc(id)+'</small>',money(channel?s.basePrice:s.pricingBase),money(s.salePrice),fmt(s.price),fmt(s.stock),stateCell,
+      const stateCell=channel&&!s.imported?status(s.previouslyRemoved?'曾移除':'未选入'):status((channel?'已选 · ':'')+label,s.onSale&&s.eligible?'green':'amber');
+      const skuCodes=[s.platformSkuId&&'平台 SKU '+s.platformSkuId,s.channelSkuId&&'迈戈 SKU '+s.channelSkuId];
+      return cells([...(channel?[box('sku',id,selected.has(id),'选择规格 '+s.variant)]:[]),'<b>'+esc(s.variant)+'</b>'+
+        skuCodes.filter(Boolean).map(v=>'<small class="sub">'+esc(v)+'</small>').join(''),
+        money(channel?s.basePrice:s.pricingBase),money(s.salePrice),fmt(s.price),fmt(s.stock)+'<small class="sub">暂扣 '+fmt(s.reservedStock)+'</small>',stateCell,
         why.length?'<span class="c-warn">'+esc(why.join('、'))+'</span>':status('符合发布条件','green'),
         channel?dataButton('sync','模拟同步',id):dataButton('skuEdit','管理规格',id)]);
     }).join('');
     return table([...(channel?['选择']:[]),'规格 / SKU 编号',channel?'渠道基价':'计价基价','人民币售价','免疫豆','可用库存','本地状态','发布校验','操作'],rows,'sku-table');
   }
-  function productTable(rows,channel) {
+  function productTable(rows,channel,exact) {
     const area=channel?'channel':'local';
     const cols=channel?['勾选','商品 / SPU','类目 / 品牌','渠道基价','兑换豆数','规格','最近同步','操作']:
-      ['商品 / 编号','来源与履约','基价（元）','兑换豆数','在售规格','状态','操作'];
+      ['商品 / 编号','来源 / 第三方 SKU','基价（元）','兑换豆数','在售规格','整款状态','操作'];
     return table(cols,rows.map(({p,skus})=>{
       const id=p.id||p.productId,open=expanded[area].has(id),all=p.skus||[],n=skus.filter(s=>selected.has(idOf(s))).length;
-      const actions=dataButton('expand',open?'收起规格':'展开规格',id)+dataButton('whole','勾整款 ('+all.length+')',id);
+      const actions=dataButton('expand',open?'收起规格':'展开规格',id)+(exact?
+        dataButton('pickExact',n?'取消勾选':'勾选该规格',idOf(skus[0])):
+        dataButton('whole','勾整款 ('+all.length+')',id));
       const active=all.filter(s=>s.onSale&&s.eligible),platform=p.productSource==='platform';
       const on=all.some(s=>s.onSale);
-      const localRow=()=>cells([visual(p,p.offerId||id),
-        (platform?'平台自营':'迈戈选品')+'<small class="sub">'+(platform?'平台发货':'迈戈履约')+'</small>',
+      const localRow=()=>cells([visual(p,p.platformSpuId),
+        platform?'平台自营<small class="sub">平台发货</small>':'迈戈选品'+skuSummary(p,skus),
         priceRange(skus,'pricingBase',money),'<b class="num">'+priceRange(skus,'price',fmt)+'</b> 豆',
         dataButton('expand',active.length+' / '+all.length+icon(open?'minus':'chevron-down',13),id,'link','aria-label="'+(open?'收起规格':'展开规格')+'" aria-expanded="'+open+'"'),
-        active.length?status(active.length===all.length?'在售':'部分在售','green'):on?status('暂不可售','amber'):status('已下架'),
-        '<div class="c-actions">'+dataButton('spuEdit','编辑商品',id)+dataButton('toggle',on?'下架':'上架',id)+'</div>']);
-      return (channel?cells([box('matched',id,n===skus.length,'勾选本款命中的 '+skus.length+' 个规格'),visual(p,p.offerId||id),esc(p.category)+'<small class="sub">'+esc(p.brand)+'</small>',
+        active.length?status(active.length===all.length?'在售':'部分在售','green'):
+          !platform&&all.every(s=>!s.channelOnSale)?status('渠道已停售','amber'):on?status('暂不可售','amber'):status('已下架'),
+        '<div class="c-actions">'+dataButton('spuEdit','编辑商品',id)+dataButton('toggle',on?'下架':'上架',id)+
+          (platform?'':dataButton('removeProduct','移除',id,'link c-remove'))+(p.removalSnapshot?dataButton('snapshot','历史快照',id):'')+'</div>']);
+      return (channel?cells([box('matched',id,n===skus.length,'勾选本款命中的 '+skus.length+' 个规格'),visual(p,p.offerId||id)+skuSummary(p,skus),esc(p.category)+'<small class="sub">'+esc(p.brand)+'</small>',
         priceRange(skus,'basePrice',money),priceRange(skus,'price',fmt)+' 豆','<b>'+skus.length+'</b> / '+all.length+' 个<small class="sub">已选入 '+all.filter(s=>s.imported).length+'</small>',stamp(p.syncAt),'<div class="c-actions">'+actions+'</div>']):localRow())+
         (open?'<tr class="sku-expanded"><td colspan="'+cols.length+'">'+skuTable(p,skus,channel)+'</td></tr>':'');
     }).join('')||noRows(cols.length,'未找到符合条件的规格'),'spu-table');
   }
+  const removedDate=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
+  function archiveTable(rows){
+    const headers=['商品 / 编号','移除前豆价','规格数','关联订单','移除时间','状态','操作'];
+    return table(headers,rows.map(({p,skus})=>cells([visual(p,p.offerId)+skuSummary(p,skus,true),priceRange(skus,'price',fmt)+' 豆',p.skus.length,
+      p.orderCount,removedDate(p.removedAt),status('已移除'),
+      '<div class="c-actions">'+dataButton('snapshot','查看快照',p.id)+dataButton('reselect','重新选品',p.id)+'</div>'])).join('')||
+      noRows(headers.length,'暂无符合条件的移除记录'),'spu-table');
+  }
+  function showSnapshot(id,index=0){
+    const record=state().products.find(row=>row.id===id);
+    if(!record?.removalSnapshot)return;
+    const snapshots=[record.removalSnapshot,...(record.removalHistory||[])];
+    const p=snapshots[index];
+    const picker=snapshots.length>1?'<label>移除时间 <select data-snapshot="'+esc(id)+'">'+
+      snapshots.map((row,i)=>option(String(i),removedDate(row.removedAt),String(index))).join('')+'</select></label>':removedDate(p.removedAt);
+    const rows=p.skus.map(s=>cells([esc(s.variant)+codePair('SKU',s.platformSkuId,s.channelSkuId),money(s.pricingBase),
+      money(s.salePrice),fmt(s.price),fmt(s.stock),!s.channelOnSale?'渠道停售':s.onSale?s.eligible?'在售':'暂不可售':'已下架'])).join('');
+    open('移除时商品快照',visual(p,p.category+' · '+p.productType)+codePair('SPU',p.platformSpuId,p.channelSpuId)+
+      '<p class="c-summary">'+picker+' · 关联 '+p.orderCount+' 笔订单 · 每元 '+fmt(p.ratio)+' 免疫豆</p>'+
+      table(['规格 / SKU','计价基价','售价','免疫豆','库存','移除前状态'],rows)+
+      '<footer>'+dataButton('close','关闭','','secondary')+(record.removedAt?dataButton('reselect','重新选品',id,'primary'):'')+'</footer>',true);
+  }
+  function removeProduct(id){
+    const p=owned().find(row=>row.id===id);
+    if(!p||p.productSource!=='channel'){notify('商品状态已变化，请刷新后重试');return;}
+    const version=state().version;
+    const confirm=document.createElement('dialog');
+    confirm.className='catalog-dialog remove-confirm';
+    confirm.setAttribute('aria-labelledby','remove-heading');
+    confirm.innerHTML='<header><h2 id="remove-heading">从商城移除商品</h2></header><div class="catalog-dialog-body">'+
+      visual(p,p.offerId)+'<p class="c-summary">全部 '+p.skus.length+' 个规格将停止兑换。移除后保留商品快照、订单和售后记录，渠道恢复供货也不会自动上架。'+
+      (layer.open?'本次未保存的编辑将被放弃。':'')+'</p><p class="catalog-error" role="alert" hidden></p>'+
+      '<footer><button type="button" class="secondary" autofocus>取消</button><button type="button" class="primary">确认移除</button></footer></div>';
+    const cancel=confirm.querySelector('.secondary'),submit=confirm.querySelector('.primary');
+    cancel.onclick=()=>confirm.close();
+    confirm.onclose=()=>confirm.remove();
+    confirm.oncancel=event=>{if(submit.disabled)event.preventDefault();};
+    submit.onclick=async()=>{
+      cancel.disabled=submit.disabled=true;
+      try{
+        await act('product.remove',{productId:id,version});
+        confirm.close();
+        if(layer.open)close();
+        expanded.local.delete(id);
+        removedFilter={};
+        refresh();notify('已移除“'+p.name+'”，可在已移除中查看快照');
+      }catch(err){
+        const message=confirm.querySelector('.catalog-error');
+        message.textContent=err.message||'移除失败，请重试';message.hidden=false;
+        cancel.disabled=submit.disabled=false;
+      }
+    };
+    document.body.append(confirm);
+    confirm.showModal();
+  }
   function renderProducts(channel,requestedStatus='') {
-    const area=channel?'channel':'local';
+    const archive=!channel&&new URLSearchParams(location.hash.split('?')[1]).get('tab')==='removed';
+    const area=channel?'channel':archive?'removed':'local';
     if (lastArea!==area) {
       page=1;
-      if(!channel && requestedStatus)localFilter.local=requestedStatus;
+      if(area==='local' && requestedStatus)localFilter.local=requestedStatus;
       lastArea=area;
     }
-    const f=channel?channelFilter:localFilter;
-    const rows=filtered(channel?source():owned(),f);
+    const f=channel?channelFilter:archive?removedFilter:localFilter;
+    const hit=lookupSku(f);
+    const rows=filtered(channel?source():archive?removed():owned(),f,hit);
     const pages=Math.max(1,Math.ceil(rows.length/size));
     page=Math.min(page,pages);
     const shown=rows.slice((page-1)*size,page*size);
@@ -170,7 +261,11 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
         '<div class="product-tools"><a class="secondary" href="#products?channel=maige">'+icon('package',16)+' 从迈戈选品</a>'+dataButton('newProduct',icon('plus',16)+' 新增自营商品','','primary')+'</div>');
     const selection=channel?'<div class="pickbar"><div>'+dataButton('pagePick','勾选本页命中规格')+'<span>已勾选 <b>'+selected.size+'</b> 个 SKU</span>'+dataButton('clearPick','清空')+'</div>'+dataButton('review','预览导入', '', 'primary',selected.size?'':'disabled')+'</div>':'';
     const nav='<div class="c-pager"><span>共 '+rows.length+' 款 / '+rows.reduce((n,r)=>n+r.skus.length,0)+' 个命中规格</span><div><label>每页 <select data-cpage="size" aria-label="每页款数">'+[20,50,100].map(i=>option(String(i),i+' 款',String(size))).join('')+'</select></label>'+dataButton('prev','上一页','','secondary',page<=1?'disabled':'')+'<span>'+page+' / '+pages+'</span>'+dataButton('next','下一页','','secondary',page>=pages?'disabled':'')+'</div></div>';
-    return top+'<section class="panel catalog-panel" data-area="'+area+'">'+(channel?heading('渠道商品池'):heading('商城商品库','<a class="link" href="#settings">'+icon('coins',15)+' 1 元 = '+fmt(state().settings.ratio)+' 免疫豆 '+icon('chevron-right',14)+'</a>'))+filterForm(channel)+selection+productTable(shown,channel)+nav+'</section>';
+    const tabs='<div class="library-tabs"><a href="#products" '+(archive?'':'aria-current="page"')+'>在库商品 '+owned().length+'</a>'+
+      '<a href="#products?tab=removed" '+(archive?'aria-current="page"':'')+'>已移除 '+removed().length+'</a>'+
+      '<a class="link" href="#settings">'+icon('coins',15)+' 1 元 = '+fmt(state().settings.ratio)+' 免疫豆 '+icon('chevron-right',14)+'</a></div>';
+    return top+'<section class="panel catalog-panel" data-area="'+area+'">'+(channel?heading('渠道商品池'):tabs)+
+      filterForm(channel,archive)+lookupSummary(hit,rows,channel)+selection+(archive?archiveTable(shown):productTable(shown,channel,!!hit?.s))+nav+'</section>';
   }
   function importReview(publish=true,completed) {
     const rows=selectedRows();
@@ -201,9 +296,10 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
   }
   function syncEdit(id) {
     const row=findSku(id);if(!row)return;
-    const {p,s}=row;dialogDraft={kind:'sync',id,expectedSyncAt:p.syncAt,initial:{basePrice:s.basePrice,stock:s.stock,channelOnSale:s.channelOnSale}};
+    const {p,s}=row,stock=s.onHandStock??s.stock;
+    dialogDraft={kind:'sync',id,expectedSyncAt:p.syncAt,initial:{basePrice:s.basePrice,stock,channelOnSale:s.channelOnSale}};
     open('模拟渠道同步','<form data-cform="sync">'+visual(p,s.variant)+'<div class="catalog-fields dialog-fields">'+
-      input('basePrice','渠道基价（元）',s.basePrice,'required type="number" min="0" step="0.01"')+input('stock','渠道库存',s.stock,'required type="number" min="0" step="1"')+
+      input('basePrice','渠道基价（元）',s.basePrice,'required type="number" min="0" step="0.01"')+input('stock','渠道库存',stock,'required type="number" min="0" step="1"')+
       select('channelOnSale','渠道可售状态',[['true','可售'],['false','停售']],String(s.channelOnSale))+'</div><p class="notice">'+(s.baseOverride!=null?'商城计价基价已设为 '+money(s.baseOverride)+'，同步后保留。':'商城按新基价重新计算。')+'已成交订单保留原豆价。</p>'+footer('同步渠道信息')+'</form>');
   }
   function renderSettings(){
@@ -304,10 +400,24 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
     const el=e.target.closest('[data-catalog]');if(!el)return;
     const {catalog:cmd,id}=el.dataset;
     const area=lastArea==='channel'?'channel':'local';
-    if(cmd==='close'||cmd==='library'){close();return;}
+    if(cmd==='close'||cmd==='library'){if(cmd==='library')localFilter={};close();return;}
     if(cmd==='advanced'){advanced=!advanced;const extra=el.closest('form').querySelector('.extra');extra.hidden=!advanced;el.textContent=advanced?'收起筛选':'更多筛选';return;}
-    if(cmd==='reset'){if(area==='channel')channelFilter={};else localFilter={};page=1;refresh();}
+    if(cmd==='reset'){if(area==='channel')channelFilter={};else if(lastArea==='removed')removedFilter={};else localFilter={};page=1;refresh();}
+    if(cmd==='removeProduct')removeProduct(id);
+    if(cmd==='snapshot')showSnapshot(id);
+    if(cmd==='findChannelSku'){
+      channelFilter={channelSku:id};
+      const hit=lookupSku(channelFilter);
+      if(hit?.p)expanded.channel.add(hit.p.id||hit.p.productId);
+      location.hash='products?channel=maige';
+      return;
+    }
+    if(cmd==='reselect'){
+      const p=state().products.find(p=>p.id===id);
+      if(p){if(layer.open)close();channelFilter={q:p.offerId};expanded.channel.add(id);location.hash='products?channel=maige';}
+    }
     if(cmd==='expand'){const set=expanded[area];if(set.has(id))set.delete(id);else set.add(id);refresh();}
+    if(cmd==='pickExact'){if(selected.has(id))selected.delete(id);else selected.add(id);refresh();}
     if(cmd==='whole'){const p=source().find(p=>(p.id||p.productId)===id);if(p){setSelection(p.skus,true);notify('已勾选整款 '+p.skus.length+' 个规格');refresh();}}
     if(cmd==='pagePick'){for(const row of currentMatches().slice((page-1)*size,page*size))setSelection(row.skus,true);refresh();}
     if(cmd==='clearPick'){selected.clear();refresh();}
@@ -331,6 +441,7 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
       refresh();return;
     }
     if(el.dataset.cpage==='size'){size=Number(el.value);page=1;refresh();return;}
+    if(el.dataset.snapshot){showSnapshot(el.dataset.snapshot,Number(el.value));return;}
     if(form?.dataset.cform==='group'){
       if(el.name==='type')form.elements.icon.value=groupDefaults[el.value];
       livePreview();
@@ -354,13 +465,22 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
     const name=form.dataset.cform,f=Object.fromEntries(new FormData(form));
     if(name==='filters'){
       for(const prefix of ['base','bean','stock'])if(f[prefix+'Min']&&f[prefix+'Max']&&Number(f[prefix+'Min'])>Number(f[prefix+'Max'])){notify('下限不能高于上限');return;}
-      if(lastArea==='channel')channelFilter=f;else localFilter=f;page=1;refresh();return;
+      if(lastArea==='channel')channelFilter=f;else if(lastArea==='removed')removedFilter=f;else localFilter=f;page=1;refresh();return;
     }
     const submit=e.submitter;if(submit)submit.disabled=true;
     submitting=true;
     try {
       if(name==='import'){
+        const reselected=selectedRows().filter(({s})=>s.previouslyRemoved);
         const result=await act('product.importBatch',{skuIds:[...selected],publish:f.publish==='yes'});
+        if(reselected.length){
+          const ids=unique(reselected.map(({p})=>p.offerId));
+          localFilter=ids.length===1?{q:ids[0]}:{};
+          selected.clear();channelFilter={};page=1;
+          close();location.hash='products';
+          notify('已重新加入商品库，'+result.published+' 个规格在售，'+result.draft+' 个待上架');
+          return;
+        }
         importReview(f.publish==='yes',result);selected.clear();refresh();return;
       }
       if(name==='sync'){
@@ -372,7 +492,7 @@ export function createCatalogAdmin({state,act,notify,refresh}) {
       if(name==='product'){
         const payload=dialogDraft.read();
         await act('product.save',payload);
-        if(!payload.product.id){page=1;localFilter={};}
+        if(!payload.product.id){page=1;localFilter={};if(lastArea==='removed')location.hash='products';}
       }
       if(name==='toggle'){
         const {id,onSale,version}=dialogDraft;

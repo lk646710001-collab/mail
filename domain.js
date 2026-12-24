@@ -1,10 +1,10 @@
 const randomUUID = () => globalThis.crypto.randomUUID();
-import { channelOfferPool } from './seed.js';
-import { recordOperation } from './audit.js';
-import { instantiateSpu, offerView, skuQuote, updateSummaries, upgradeCatalog } from './catalog.js';
+import { channelOfferPool, orderExamples } from './seed.js';
+import { recordOperation, sampleAuditLog } from './audit.js';
+import { maigeTracking, nextChannelEvent, activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js';
+import { instantiateSpu, offerView, skuQuote, updateSummaries, upgradeCatalog, productCodes } from './catalog.js';
 import { templates, categoryByKey, assignLabels, references } from './dictionary.js';
 
-const closedAfter = ['cancelled', 'refunded', 'rejected'];
 const text = (s, max = 160) => typeof s === 'string' ? s.trim().slice(0, max) : '';
 const time = () => new Date().toISOString();
 const id = prefix => prefix + new Date().toISOString().slice(0, 10).replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 9).toUpperCase();
@@ -23,21 +23,22 @@ const product = (s, key) => lookup(s.products, key, '未找到商品');
 const order = (s, key) => lookup(s.orders, key, '未找到兑换订单');
 const after = (s, key) => lookup(s.aftersales, key, '未找到售后申请');
 const sameLine = (a,b) => a.skuId && b.skuId ? a.skuId===b.skuId : a.productId===b.productId && a.variant===b.variant;
-const activeRequests = (s, o) => s.aftersales.filter(r => r.orderId === o.id && !closedAfter.includes(r.status));
+const activeRequests = (s, o) => s.aftersales.filter(r => r.orderId === o.id && activeAfter(r));
 function note(row, title) {
   row.updatedAt = time();
   row.timeline.push({title, time:row.updatedAt});
 }
-function postLedger(s, o, delta, title) {
+function postLedger(s, o, delta, title,kind='debit') {
   check(s.balance + delta >= 0, '可用免疫豆不足，还差 ' + (-(s.balance + delta)) + ' 豆');
   s.balance += delta;
-  s.ledger.unshift({id:id('LS'),orderId:o.id,delta,balance:s.balance,held:s.held,title,createdAt:time()});
+  s.ledger.unshift({id:id('LS'),uid:o.uid,orderId:o.id,kind,amount:kind==='debit'?-o.total:delta,
+    delta,balance:s.balance,held:s.held,title,createdAt:time()});
 }
 export const migrateState=s=>upgradeCatalog(s,channelOfferPool);
 export function publicState(input) {
   const s=migrateState(input);
   const { requests,channelChanges,stockPools,...view } = s;
-  return {...view,channelOffers:offerView(s,channelOfferPool)};
+  return {...view,orderExamples:orderExamples(s),auditLog:[...s.auditLog,...sampleAuditLog(s.demoStartedAt)],channelOffers:offerView(s,channelOfferPool)};
 }
 function findSku(p,item) {
   const sk=item.skuId?p.skus.find(sk=>sk.id===item.skuId):p.skus.find(sk=>sk.variant===(item.variant||p.variants[0]));
@@ -88,7 +89,8 @@ function createOrder(s, a) {
     check(qty>=sk.minQty,'未达到规格起订量');
     check(item.price===sk.price && item.quoteKey===sk.quoteKey,'商品规格或报价已变动，请重新确认');
     const route=p.productSource==='platform'?'platform':'maige';
-    if(route==='maige')check(channelOfferPool.some(offer=>offer.productId===p.id&&offer.skus.some(k=>k.id===sk.id)),
+    if(route==='maige')check(channelOfferPool.some(offer=>offer.productId===p.id&&offer.offerId===p.channelSpuId&&
+      offer.skus.some(k=>k.id===sk.id&&k.id===sk.channelSkuId)),
       '迈戈规格未匹配，请核对渠道商品');
     check(!fulfillment||fulfillment===route,'平台自营与迈戈商品请分开结算');
     fulfillment=route;
@@ -101,7 +103,7 @@ function createOrder(s, a) {
     const line = items.find(row => row.skuId===sk.id);
     if (line) line.qty += qty;
     else items.push({productId:p.id,skuId:sk.id,name:p.name,image:sk.image,variant,qty,price:sk.price,refundedQty:0,
-      productSource:p.productSource,channelSkuId:route==='maige'?sk.id:null,channelPrice:route==='maige'?sk.basePrice:null,
+      productSource:p.productSource,...productCodes(p,sk),channelPrice:route==='maige'?sk.basePrice:null,
       subtype:p.subtype,rulesText:p.rulesText,basePrice:sk.pricingBase,salePrice:sk.salePrice,rule:{...sk.effectiveRule},
       ratio:s.settings.ratio,quoteKey:sk.quoteKey});
   }
@@ -113,12 +115,13 @@ function createOrder(s, a) {
   check(s.balance >= total, '可用免疫豆不足，还差 ' + (total-s.balance) + ' 豆');
   const createdAt = time();
   const key = id('EX');
-  const o = {id:key,channelId:null,fulfillment,source:'native',customer:'林晓',kind,subtype:items[0].subtype,
-    status:'confirming',
+  const o = {id:key,channelId:null,fulfillment,source:'native',uid:s.uid,kind,subtype:items[0].subtype,
+    status:'confirming',stockStatus:'held',
     items,total,refunded:0,createdAt,updatedAt:createdAt,address:address ? {...address} : null,account,
     shipment:null,delivery:null,timeline:[{title:'专家说商城已生成订单',time:createdAt}]};
   s.orders.unshift(o);
   for(const line of items)changeStock(s,findSku(product(s,line.productId),line),-line.qty);
+  note(o,'库存已暂扣，等待兑换确认');
   if(fulfillment==='platform'){
     postLedger(s,o,-total,'商品兑换 · '+items[0].name);
     note(o,'平台自营仓待发货');
@@ -128,7 +131,7 @@ function createOrder(s, a) {
     s.channelMode='success';
     s.held+=total;
     o.payment='held';
-    postLedger(s,o,-total,'兑换暂扣 · '+items[0].name);
+    postLedger(s,o,-total,'兑换暂扣 · '+items[0].name,'hold');
     note(o,'已暂扣 '+total+' 豆，已向迈戈提交订单（模拟）');
     if(mode==='timeout')note(o,'渠道响应超时，正在核对原单');
     else settleChannel(s,o,mode);
@@ -144,10 +147,12 @@ function createOrder(s, a) {
 }
 function completeOrder(s,o){
   const {kind,items}=o;
+  check(o.stockStatus==='held','库存占用与订单状态不一致');
+  o.stockStatus='deducted';
   o.payment='paid';
   o.status=kind==='physical'?'pending_ship':kind==='card'?'completed':'processing';
   for(const line of items)product(s,line.productId).redeemed+=line.qty;
-  note(o,'兑换成功，免疫豆已扣除');
+  note(o,'兑换成功，库存和免疫豆已实扣');
   if (kind === 'card') {
     const expiresAt=new Date(Date.now()+90*86400000).toISOString();
     const entitlements=items.flatMap(row=>Array.from({length:row.qty},()=>({
@@ -158,6 +163,30 @@ function completeOrder(s,o){
     note(o,'模拟卡券已发放');
   }
   if (kind === 'recharge') note(o,'已提交充值，等待到账');
+}
+function releaseOrder(s,o,cancelled){
+  check(o.status==='confirming'&&o.payment==='held'&&o.stockStatus==='held'&&s.held>=o.total,
+    '订单已处理，无法释放暂扣');
+  s.held-=o.total;
+  o.status=cancelled?'cancelled':'failed';
+  o.stockStatus=o.payment='released';
+  for(const line of o.items){
+    const sk=findSku(product(s,line.productId),line);
+    const unavailable=Math.min(sk.stockShortfall||0,line.qty);
+    sk.stockShortfall=(sk.stockShortfall||0)-unavailable;
+    changeStock(s,sk,line.qty-unavailable);
+  }
+  postLedger(s,o,o.total,cancelled?'取消兑换，释放暂扣':'下单失败，释放暂扣','release');
+  note(o,(cancelled?'订单已取消':'兑换失败')+'，已释放暂扣的免疫豆和库存');
+  return {id:o.id};
+}
+function cancelOrder(s,o){
+  if(o.status==='cancelled')return {id:o.id,changed:false};
+  check(o.status==='confirming'&&!o.channelId,'兑换已确认，无法取消，请查看订单或申请售后');
+  // This demo simulates the original order cancellation acknowledgement in the same transaction.
+  note(o,'用户申请取消兑换');
+  if(o.fulfillment==='maige')note(o,'迈戈已确认撤销（模拟）');
+  return releaseOrder(s,o,true);
 }
 function settleChannel(s,o,outcome){
   check(o.fulfillment==='maige'&&['success','failed','unknown'].includes(outcome),'请核对订单和查单结果');
@@ -170,46 +199,80 @@ function settleChannel(s,o,outcome){
     return {id:o.id};
   }
   check(s.held>=o.total,'暂扣记录不一致，请核对订单');
+  if(outcome==='failed')return releaseOrder(s,o,false);
   s.held-=o.total;
-  if(outcome==='failed'){
-    o.status='failed';
-    o.payment='released';
-    for(const line of o.items){
-      const sk=findSku(product(s,line.productId),line);
-      const unavailable=Math.min(sk.stockShortfall||0,line.qty);
-      sk.stockShortfall=(sk.stockShortfall||0)-unavailable;
-      changeStock(s,sk,line.qty-unavailable);
-    }
-    postLedger(s,o,o.total,'下单失败，释放暂扣');
-    note(o,'迈戈确认未接单，已释放暂扣和库存占用');
-  }else{
-    o.channelId='MG'+o.id.slice(2);
-    note(o,'迈戈已接单（模拟）');
-    // The hold already reduced the available balance.
-    postLedger(s,o,0,'暂扣转实扣 · '+o.total+' 豆');
-    completeOrder(s,o);
-  }
+  o.channelId='MG'+o.id.slice(2);
+  note(o,'迈戈已接单（模拟）');
+  // Both available balances were reduced when the order was reserved.
+  postLedger(s,o,0,'暂扣转实扣 · '+o.total+' 豆');
+  completeOrder(s,o);
   return {id:o.id};
 }
 function shipping(s,a) {
   const o = order(s,a.orderId);
-  check((a.type==='order.ship')===(o.fulfillment==='platform'),'请按订单履约方处理发货');
+  check(o.fulfillment==='platform','迈戈订单只能同步渠道物流');
   const carrier = text(a.carrier,40);
   const tracking = text(a.tracking,60);
   check(o.kind === 'physical', '此订单没有实物物流');
   if (o.shipment?.carrier === carrier && o.shipment?.tracking === tracking) return {id:o.id};
   check(o.status === 'pending_ship' && !activeRequests(s,o).length,'订单当前不可发货，请检查售后状态');
   check(carrier && tracking,'请填写承运商与物流单号');
-  o.shipment = {carrier,tracking};
+  const updatedAt=time();
+  o.shipment = {carrier,tracking,shippedAt:updatedAt,updatedAt,events:[{time:updatedAt,title:'平台已登记发货 · '+carrier}]};
   o.status = 'shipped';
-  note(o,(o.fulfillment==='platform'?'平台已发货':'迈戈已发货（模拟）')+' · '+carrier);
+  note(o,'平台已发货 · '+carrier);
   return {id:o.id};
+}
+function receiveOrder(s,a){
+  const o=order(s,a.orderId);
+  const automatic=a.type==='order.autoReceive';
+  if(o.status==='completed'&&o.kind==='physical')return {id:o.id,changed:false};
+  check(o.status==='shipped'&&o.kind==='physical'&&o.shipment,'订单当前不可确认收货');
+  const pending=activeRequests(s,o);
+  if(automatic){
+    const due=receiptDueAt(o);
+    if(!due||Date.parse(due)>Date.now()||pending.length)return {id:o.id,changed:false};
+  }else{
+    check(pending.every(canCloseOnReceipt),'退件或退款正在处理中，暂不能确认收货');
+    if(a.afterIds!==undefined)check(Array.isArray(a.afterIds)&&a.afterIds.length===pending.length&&
+      pending.every(r=>a.afterIds.includes(r.id)),'售后进度有变化，请重新确认');
+    for(const r of pending){
+      if(r.channelAfterId)note(r,'迈戈已确认撤销（模拟）');
+      r.status='closed';
+      r.closeReason='用户确认收货，未寄回的售后申请已自动关闭';
+      note(r,r.closeReason);
+      r.closedAt=r.updatedAt;
+      note(o,'确认收货，关闭售后申请 '+r.id);
+    }
+  }
+  o.status='completed';
+  o.receiptMethod=automatic?'automatic':'manual';
+  note(o,automatic?'发货已满 7 天，系统自动确认收货':'用户已确认收货');
+  o.receivedAt=o.updatedAt;
+  o.shipment.updatedAt=o.updatedAt;
+  o.shipment.events.push({time:o.updatedAt,title:automatic?'系统自动确认收货':'用户确认签收'});
+  return {id:o.id,closedAfterIds:pending.map(r=>r.id)};
+}
+function refreshChannel(s,a){
+  const o=order(s,a.orderId);
+  check(o.fulfillment==='maige'&&o.channelId&&o.kind==='physical','该订单没有迈戈物流');
+  if(activeRequests(s,o).length&&o.status==='pending_ship')return {id:o.id,changed:false};
+  const shipment=maigeTracking(o);
+  if(shipment===o.shipment)return {id:o.id,changed:false};
+  o.shipment=shipment;
+  o.status='shipped';
+  note(o,'迈戈物流 · '+shipment.events.at(-1).title);
+  return {id:o.id,changed:true};
 }
 function openAfter(s,o,fields) {
   const createdAt = time();
-  const r = {id:id('AS'),orderId:o.id,status:'requested',createdAt,updatedAt:createdAt,
+  const r = {id:id('AS'),uid:o.uid,orderId:o.id,status:'requested',createdAt,updatedAt:createdAt,
     requiresReturn:false,carrier:'',tracking:'',note:'',timeline:[{title:'已提交售后申请',time:createdAt}],...fields};
   s.aftersales.unshift(r);
+  if(o.fulfillment==='maige'){
+    r.channelAfterId='MG-AS-'+r.id;
+    note(r,'迈戈已受理申请（模拟）');
+  }
   note(o,'售后申请已提交');
   return r;
 }
@@ -246,11 +309,11 @@ function settleRefund(s,o,r) {
     if (o.kind === 'physical') {
       const p = product(s,part.productId);
       const sk=p.skus.find(k=>sameLine({skuId:k.id,variant:k.variant,productId:p.id},line));
-      if(sk)changeStock(s,sk,part.qty);
+      if(sk&&o.fulfillment==='platform')changeStock(s,sk,part.qty);
       p.redeemed = Math.max(0,p.redeemed-part.qty);
     }
   }
-  postLedger(s,o,r.amount,'售后退豆 · ' + (o.items.find(l=>l.productId===r.productId)?.name || o.items[0].name));
+  postLedger(s,o,r.amount,'售后退豆 · ' + (o.items.find(l=>l.productId===r.productId)?.name || o.items[0].name),'refund');
   s.ledger[0].afterId = r.id;
   o.refunded += r.amount;
   if (o.refunded === o.total) o.status = 'refunded';
@@ -261,11 +324,22 @@ function settleRefund(s,o,r) {
 function handleAfter(s,a) {
   const r = after(s,a.afterId);
   const o = order(s,r.orderId);
-  if(a.type==='after.refund'||a.type==='after.channelRefund'){
-    check((a.type==='after.refund')===(o.fulfillment==='platform'),'请按订单履约方确认退款');
+  check(r.status!=='closed','确认收货后本次售后已关闭');
+  if(!['after.return','after.cancel'].includes(a.type)){
+    const callback=a.type.startsWith('after.channel');
+    check(callback===(o.fulfillment==='maige'),'请按订单履约方处理售后');
+    if(callback)check(r.channelAfterId&&a.channelAfterId===r.channelAfterId,'迈戈售后编号不匹配');
+  }
+  if(a.type==='after.note'){
+    const value=text(a.note,360);
+    check(value,'请填写处理备注');
+    if(r.note!==value){r.note=value;note(r,'平台已更新处理备注');}
+    return {id:r.id};
   }
   const transitions = {
     'after.approve':[['requested'],r.requiresReturn ? 'awaiting_return' : 'approved','售后审核已通过'],
+    'after.channelApprove':[['requested'],r.requiresReturn ? 'awaiting_return' : 'approved','迈戈审核已通过（模拟回传）'],
+    'after.channelReject':[['requested'],'rejected','迈戈已驳回申请（模拟回传）'],
     'after.reject':[['requested'],'rejected','售后申请已驳回'],
     'after.cancel':[['requested','awaiting_return'],'cancelled','用户已撤销售后'],
     'after.return':[['awaiting_return'],'returned','已填写寄回物流'],
@@ -298,6 +372,7 @@ function handleAfter(s,a) {
   check(available.includes(r.status),'当前进度不支持此操作，请刷新后查看');
   if (target === 'refunded') {
     if(a.note)r.note=text(a.note,360);
+    if(r.requiresReturn)note(r,'退件已签收，验收通过');
     note(r,o.fulfillment==='platform'?'平台已核准退款':'迈戈退款成功（模拟回传）');
     settleRefund(s,o,r);
     return {id:r.id};
@@ -306,12 +381,14 @@ function handleAfter(s,a) {
     r.carrier=text(a.carrier,40); r.tracking=text(a.tracking,60);
     check(r.carrier && r.tracking,'请填写寄回承运商和单号');
   }
-  if (a.type === 'after.reject') check(text(a.note),'请填写驳回原因');
+  if (target === 'rejected') check(text(a.note),'请填写驳回原因');
   if (a.note) r.note = text(a.note,360);
   r.status = target;
   if (target === 'awaiting_return') r.returnAddress = (o.fulfillment==='platform'?'平台':'迈戈')+'演示退货仓，上海市浦东新区锦绣路 100 号（模拟地址），收件人 商城售后，电话 13800000028';
   note(r,title);
   note(o,title);
+  if(o.fulfillment==='maige'&&['after.cancel','after.return'].includes(a.type))
+    note(r,a.type==='after.return'?'迈戈已收到寄回单号（模拟）':'迈戈已确认撤销（模拟）');
   return {id:r.id};
 }
 function deliverRecharge(s,a) {
@@ -340,10 +417,14 @@ function deliverRecharge(s,a) {
   }
   return {id:o.id};
 }
+// Logistics and audit events update the view but do not invalidate product edits.
+function catalogCurrent(s,a){
+  return a.version===undefined||(a.version<=(s.version)&&a.version>=(s.catalogChangedAt??s.version));
+}
 function editDictionary(s,a){
   const {kind,entry={}}=a;
   check(kind==='category'||kind==='productType','请选择经营类目或商品类型');
-  check(a.version===undefined||s.version===a.version,'数据已变化，请重新编辑');
+  check(catalogCurrent(s,a),'数据已变化，请重新编辑');
   const rows=s.dictionary[kind];
   const removing=a.type==='dictionary.delete',key=removing?a.id:entry.id;
   const old=key?lookup(rows,key,'字典项不存在'):null;
@@ -383,13 +464,33 @@ function classify(s,p,input){
   p.productTypeId=type.id;
   assignLabels(s,p);
 }
+function removeProduct(s,a){
+  const p=product(s,a.productId);
+  check(p.productSource==='channel','自营商品请使用下架');
+  check(!p.removedAt,'商品已移除');
+  check(catalogCurrent(s,a),'商品状态已变化，请重新确认');
+  const removedAt=time(), skus=p.skus.filter(sk=>!sk.removedAt);
+  const ids=new Set(skus.map(sk=>sk.id));
+  const {removalSnapshot,removalHistory,...record}=p;
+  if(removalSnapshot)p.removalHistory=[removalSnapshot,...(removalHistory||[])];
+  p.removalSnapshot=structuredClone({...record,skus,removedAt,ratio:s.settings.ratio,
+    orderCount:s.orders.filter(o=>o.items.some(i=>i.productId===p.id)).length});
+  p.removedAt=removedAt;
+  for(const sk of skus){
+    sk.onSale=false;
+    sk.removedAt=removedAt;
+  }
+  for(const g of s.groups)g.skuIds=g.skuIds.filter(id=>!ids.has(id));
+  return {id:p.id,removedAt};
+}
 function saveProduct(s,a){
   const input=a.product||{};
   const existing=input.id?product(s,input.id):null;
   const p=existing||{id:id('SP'),productSource:'platform',kind:'physical',subtype:'physical',
     source:'平台自营',rulesText:'',redeemed:0,skus:[]};
   const local=p.productSource==='platform';
-  check(a.version===undefined||s.version===a.version,'数据已变化，请关闭后重新编辑商品');
+  check(!p.removedAt,'已移除商品请重新选品');
+  check(catalogCurrent(s,a),'数据已变化，请关闭后重新编辑商品');
   classify(s,p,input);
   check(!input.productSource||input.productSource===p.productSource,'不能更改商品来源');
   p.name=text(input.name,60);
@@ -407,6 +508,7 @@ function saveProduct(s,a){
   const ids=new Set(), variants=new Set();
   const saved=input.skus.map((row,index)=>{
     const previous=row.id?lookup(p.skus,row.id,'规格已失效，请重新编辑'):null;
+    check(!previous?.removedAt,'已移除规格请重新选品');
     check(local||previous,'迈戈规格请从选品库添加');
     const skuId=previous?.id||id('SK');
     check(!ids.has(skuId),'请勿重复提交同一规格');
@@ -434,19 +536,20 @@ function saveProduct(s,a){
     return sk;
   });
   for(const old of p.skus){
-    if(ids.has(old.id))continue;
+    if(ids.has(old.id)||old.removedAt)continue;
     check(local,'迈戈规格不可删除，请下架');
     check(!s.orders.some(o=>o.items.some(i=>i.skuId===old.id)),'规格「'+old.variant+'」已有订单，请保留并下架');
     for(const g of s.groups)g.skuIds=g.skuIds.filter(k=>k!==old.id);
   }
-  p.skus=saved;
+  p.skus=[...saved,...p.skus.filter(sk=>sk.removedAt)];
   if(!existing)s.products.unshift(p);
   return {id:p.id};
 }
 
 function updateProduct(s,a) {
   const p=product(s,a.productId);
-  check(a.version===undefined||a.version===s.version,'商品状态已变化，请重新确认');
+  check(!p.removedAt,'已移除商品请重新选品');
+  check(catalogCurrent(s,a),'商品状态已变化，请重新确认');
   const changes = a.changes || {};
   if ('category' in changes||'categoryId' in changes||'productTypeId' in changes)classify(s,p,changes);
   if('onSale' in changes) {
@@ -489,11 +592,17 @@ function importBatch(s,a) {
     }
     for(const sk of matches) {
       let status='existing';
-      if(!p.skus.some(k=>k.id===sk.id)){
+      const existing=p.skus.find(k=>k.id===sk.id);
+      if(!existing||existing.removedAt){
         check(offer.mapped,'请先核对迈戈商品的类目和类型映射或启用对应字典项');
+        delete p.removedAt;
         const onSale=a.publish===true&&sk.eligible;
         status=onSale?'published':'draft';
-        p.skus.push({...sk,imported:true,onSale});
+        if(existing){
+          delete existing.removedAt;
+          existing.reselectedAt=time();
+          existing.onSale=onSale;
+        }else p.skus.push({...sk,imported:true,onSale});
       }
       result[status]++;
       result.items.push({skuId:sk.id,status,reasons:sk.reasons});
@@ -525,7 +634,7 @@ function applyPricing(s,a) {
     s.settings.categoryRules=rules;
   }
   if(a.skuRules) {
-    const map=new Map(s.products.flatMap(p=>p.skus.map(sk=>[sk.id,sk])));
+    const map=new Map(s.products.flatMap(p=>p.skus.filter(sk=>!sk.removedAt).map(sk=>[sk.id,sk])));
     for(const [skuId,rule] of Object.entries(a.skuRules)){
       const sk=map.get(skuId);check(sk,'未找到用于定价的规格');
       sk.rule=rule===null?null:validateRule(rule);
@@ -534,6 +643,7 @@ function applyPricing(s,a) {
   const changes=[];
   for(const p of s.products){
     for(const sk of p.skus){
+      if(sk.removedAt)continue;
       const quote=skuQuote(s,p,sk);
       if(quote.quoteKey!==sk.quoteKey){
         changes.push({skuId:sk.id,name:p.name,variant:sk.variant,oldPrice:sk.price,newPrice:quote.price,oldSalePrice:sk.salePrice,newSalePrice:quote.salePrice});
@@ -544,6 +654,7 @@ function applyPricing(s,a) {
 }
 function skuChange(s,a) {
   const p=product(s,a.productId),sk=findSku(p,a),c=a.changes||{};
+  check(!sk.removedAt,'已移除规格请重新选品');
   if('rule' in c) sk.rule=c.rule===null?null:validateRule(c.rule);
   if('stock' in c) {
     check(p.productSource==='platform','迈戈库存由渠道同步');
@@ -594,7 +705,7 @@ function saveGroup(s,a) {
     check(entry?.enabled||old?.categories.includes(key),'经营类目无效或已停用');
     return entry?.id||key;
   }))];
-  const allSku=new Set(s.products.flatMap(p=>p.skus.map(sk=>sk.id)));
+  const allSku=new Set(s.products.flatMap(p=>p.skus.filter(sk=>!sk.removedAt).map(sk=>sk.id)));
   check(skuIds.every(k=>allSku.has(k)),'所选 SKU 无效');
   const iconImage=g.iconImage??'';
   check(typeof iconImage==='string'&&iconImage.length<=200000&&
@@ -609,22 +720,27 @@ function dispatch(s,a) {
     case 'cart.set':return changeCart(s,a);
     case 'address.save':return saveAddress(s,a);
     case 'order.create':return createOrder(s,a);
+    case 'order.cancel':return cancelOrder(s,order(s,a.orderId));
     case 'order.resolve':return settleChannel(s,order(s,a.orderId),a.outcome);
     case 'channel.mode':
       check(['success','failed','timeout'].includes(a.mode),'未知渠道场景');
       s.channelMode=a.mode;
       return {mode:a.mode};
-    case 'order.ship':case 'order.channelShip':return shipping(s,a);
-    case 'order.receive': {
-      const o=order(s,a.orderId);
-      if (o.status==='completed' && o.kind==='physical') return {id:o.id};
-      check(o.status==='shipped','订单当前不可确认收货');
-      o.status='completed'; note(o,'用户已确认收货'); return {id:o.id};
+    case 'order.ship':return shipping(s,a);
+    case 'order.channelShip':throw new ActionError('请按履约方同步物流，迈戈发货不可手填');
+    case 'channel.refresh':return refreshChannel(s,a);
+    case 'order.export':{
+      const ids=new Set(s.orders.map(o=>o.id));
+      check(Array.isArray(a.orderIds)&&a.orderIds.length&&a.orderIds.every(id=>ids.has(id)),'请选择有效订单');
+      return {count:a.orderIds.length};
     }
+    case 'order.receive':case 'order.autoReceive':return receiveOrder(s,a);
     case 'order.deliver':return deliverRecharge(s,a);
     case 'after.create':return createAfter(s,a);
+    case 'after.channelApprove':case 'after.channelReject':case 'after.note':
     case 'after.approve':case 'after.reject':case 'after.cancel':case 'after.return':case 'after.refund':case 'after.channelRefund':return handleAfter(s,a);
     case 'dictionary.save':case 'dictionary.delete':return editDictionary(s,a);
+    case 'product.remove':return removeProduct(s,a);
     case 'product.save':return saveProduct(s,a);
     case 'product.update':return updateProduct(s,a);
     case 'product.import':return importProduct(s,a);
@@ -647,6 +763,11 @@ function dispatch(s,a) {
 }
 export function transact(current,action) {
   current=migrateState(current);
+  if(action?.type==='channel.poll'){
+    const event=nextChannelEvent(current);
+    if(!event||event.delay>0)return {state:current,result:{changed:false}};
+    action=event.action;
+  }
   check(action && typeof action === 'object' && typeof action.type === 'string','请求内容无效');
   if(action.type==='pricing.preview')return {state:current,result:applyPricing(structuredClone(current),action)};
   const mustDedup = action.type === 'order.create' || action.type === 'after.create';
@@ -662,9 +783,13 @@ export function transact(current,action) {
   }
   const state=structuredClone(current);
   const result=dispatch(state,action);
+  if(result.changed===false)return {state:current,result};
   updateSummaries(state);
   recordOperation(current,state,action,result);
   if (requestId) state.requests[key]={fingerprint,result};
   state.version++;
+  const affectsCatalog=/^(product|dictionary|pricing|settings|sku|group)\./.test(action.type)||
+    ['order.create','order.cancel','order.resolve','after.refund','after.channelRefund','channel.sync'].includes(action.type);
+  state.catalogChangedAt=affectsCatalog?state.version:(current.catalogChangedAt??current.version);
   return {state,result};
 }

@@ -1,5 +1,8 @@
 import { connect, act, esc, icon } from './shared.js';
 import { ShopBrowse, buyingSku, canBuy, productImage } from './shop-browse.js';
+import { customerText } from './shop-copy.js';
+import { walletEntries } from './ledger.js';
+import { activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js';
 
 const app = document.querySelector('#shop');
 const e = (value) => esc(String(value ?? ''));
@@ -16,12 +19,13 @@ const date = (s) =>
       })
     : '';
 const money = (n) => `${fmt(n)} 免疫豆`;
-const kinds = {platform:'平台自营 · 专家说发货',physical:'第三方选品 · 迈戈发货',topup:'话费充值',video:'视频会员',redpacket:'红包兑换'};
+const kinds = {platform:'实物配送',physical:'实物配送',topup:'话费充值',video:'视频会员',redpacket:'红包兑换'};
 const cartGroup = p => p?.productSource === 'platform' ? 'platform' : p?.subtype;
-const provider = fulfillment => fulfillment === 'platform' ? '专家说' : '迈戈';
+
 const orderStatus = {
   confirming:'确认中',
   failed:'兑换失败',
+  cancelled:'已取消',
   pending_ship: '待发货',
   shipped: '待收货',
   completed: '已完成',
@@ -36,6 +40,7 @@ const afterStatus = {
   refunded: '已退豆',
   rejected: '已驳回',
   cancelled: '已撤销',
+  closed: '已关闭',
 };
 let state, busy = false;
 let cardVisible = '',
@@ -80,7 +85,7 @@ const takebar = (markup) => `<div class="takebar">${markup}</div>`;
 const lineKey = i => i.skuId || JSON.stringify([i.productId, i.variant]);
 const sameSku = (a,b) => a.skuId && b.skuId ? a.skuId===b.skuId : a.productId===b.productId && a.variant===b.variant;
 const byId = (id) => state.products.find((p) => p.id === id);
-const byOrder = (id) => state.orders.find((o) => o.id === id);
+const byOrder = (id) => state.orders.find(o => o.id === id) || state.orderExamples.find(o => o.id === id);
 const byAfter = (id) => state.aftersales.find((a) => a.id === id);
 const mask = (s) => String(s || '').replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2');
 const uid = () =>
@@ -89,7 +94,7 @@ const disabled = (condition) => (condition ? 'disabled' : '');
 const field = (label, name, value = '', extra = '') =>
   `<label class="field">${e(label)}<input name="${name}" value="${e(value)}" required ${extra}></label>`;
 function notice(text) {
-  document.querySelector('#notices').innerHTML = `<div class="toast">${e(text)}</div>`;
+  document.querySelector('#notices').innerHTML = `<div class="toast">${e(customerText(text))}</div>`;
   clearTimeout(notifyTimer);
   notifyTimer = setTimeout(() => document.querySelector('#notices').replaceChildren(), 2900);
 }
@@ -107,10 +112,16 @@ function stepper(name, value, max, attrs = '', min = 1) {
   return `<div class="quantity">${cmd(name, ic('minus', 13), '', `aria-label="减少数量" data-step="-1" ${attrs} ${disabled(value <= min)}`)}<span>${value}</span>${cmd(name, ic('plus', 13), '', `aria-label="增加数量" data-step="1" ${attrs} ${disabled(value >= max)}`)}</div>`;
 }
 function wallet() {
-  return `${header('我的免疫豆', 'me')}<div class="wallet-block"><span class="minor">可用免疫豆</span><br><b>${fmt(state.balance)}</b>${state.held?'<p>暂扣 '+money(state.held)+'</p>':''}</div><div class="pad"><h2>收支明细</h2>${state.ledger.map((l) => `<div class="list-row"><div class="grow"><div class="label-name">${e(l.title)}</div><div class="sub">${e(date(l.createdAt))} · 可用 ${fmt(l.balance)}</div></div><strong class="${l.delta > 0 ? 'ledger-plus' : ''}">${l.delta > 0 ? '+' : ''}${l.delta===0?'已确认':fmt(l.delta)}</strong></div>`).join('')}</div>`;
+  const rows=walletEntries(state);
+  return `${header('我的免疫豆', 'me')}
+    <div class="wallet-block"><span class="minor">可用免疫豆</span><br><b>${fmt(state.balance)}</b></div>
+    <div class="pad"><h2>收支明细</h2>${rows.map(l=>`<div class="list-row">
+      <div class="grow"><div class="label-name">${e(l.title)}</div><div class="sub">${e(date(l.createdAt))}</div></div>
+      <strong class="${l.amount>0?'ledger-plus':''}">${l.amount>0?'+':''}${fmt(l.amount)}</strong>
+    </div>`).join('')||'<p class="sub mt">暂无商城收支记录</p>'}</div>`;
 }
 function me() {
-  return `<div class="pad profile"><span class="avatar">林</span><div><h1>林晓</h1><p class="sub">专家说商城会员</p></div></div><div class="wallet-block row"><div><span class="minor">我的免疫豆</span><br><b>${fmt(state.balance)}</b></div>${routeButton('wallet', '收支明细 ' + ic('chevron-right', 14), 'tiny-action')}</div>
+  return `<div class="pad profile"><span class="avatar">${ic('user-round')}</span><div><h1>专家说商城会员</h1><p class="sub">UID ${e(state.uid)}</p></div></div><div class="wallet-block row"><div><span class="minor">我的免疫豆</span><br><b>${fmt(state.balance)}</b></div>${routeButton('wallet', '收支明细 ' + ic('chevron-right', 14), 'tiny-action')}</div>
   <section class="section"><div class="section-head"><h2>我的兑换</h2>${routeButton('orders', '全部订单 ' + ic('chevron-right', 14), 'tiny-action')}</div><div class="mini-grid">${[
     ['待发货', 'package'],
     ['待收货', 'truck'],
@@ -152,12 +163,14 @@ function cartLine(i) {
       ${changes.map(change=>`<div class="minor danger-text">${e(change)}</div>`).join('')}</div>
     <div class="cart-tools">${controls}${cmd('remove', '移除', 'tiny-action', attrs)}</div></div>`;
 }
-function cartSection([group,rows]) {
+function cartSection([group,rows], index, groups) {
+  const split = groups.some(([key])=>key==='platform') && groups.some(([key])=>key==='physical');
+  const label = split && ['platform','physical'].includes(group) ? '配送包裹 '+(index+1) : kinds[group];
   const selected = pickedItems(group);
   const total = selected.reduce((sum,i) => sum + buyingSku(byId(i.productId),i).price * i.qty, 0);
   const count = selected.reduce((sum,i) => sum + i.qty, 0);
   const icon = group === 'physical' || group === 'platform' ? 'package' : 'ticket';
-  return `<section class="section"><h2 class="group-title">${ic(icon, 17)}${kinds[group]}</h2>
+  return `<section class="section"><h2 class="group-title">${ic(icon, 17)}${label}</h2>
     ${rows.map(cartLine).join('')}
     <div class="row mt"><div><span class="minor">合计</span>${price(total)}</div>
       ${cmd('checkout-cart', `去结算 (${count})`, 'primary', `data-group="${group}" ${disabled(!count)}`)}</div></section>`;
@@ -183,12 +196,12 @@ function beginCheckout(items, fromCart, phone) {
   if (skus.some((s, i) => !canBuy(s) || s.stock < items[i].qty || items[i].qty<s.minQty))
     return notice('商品库存或上架状态已变化，请调整后重试');
   if (new Set(products.map(cartGroup)).size > 1)
-    return notice('不同发货方或交付方式的商品请分开结算');
+    return notice('不同包裹或交付方式的商品请分开结算');
   draft = {
     requestId: uid(),
     items: items.map((i,n) => ({productId:products[n].id,skuId:skus[n].id,variant:skus[n].variant,qty:i.qty,price:skus[n].price,quoteKey:skus[n].quoteKey})),
     fromCart,
-    fulfillment: products[0].productSource === 'platform' ? 'platform' : 'maige',
+
     kind: products[0].kind,
     addressId: state.addresses.find((a) => a.isDefault)?.id || state.addresses[0]?.id || '',
     account: phone?.number || '',
@@ -230,7 +243,7 @@ function checkout() {
           ? `免疫豆不足，还差 ${fmt(total - state.balance)} 豆。`
           : '';
   return `${header('确认兑换', draft.fromCart ? 'cart' : 'home')}<section class="pad"><div class="section-head"><h2>${physical ? '收货信息' : recharge ? '充值账户' : '交付信息'}</h2></div>${physical ? cmd('checkout-address', `<div class="grow">${addressText(a)}</div>${ic('chevron-right', 17)}`, 'list-row') : recharge ? `${field('充值手机号', 'account', draft.account, 'inputmode="tel" maxlength="11" placeholder="请输入 11 位手机号"')}<label class="field checkbox"><input id="confirm-account" type="checkbox" ${draft.accountConfirmed ? 'checked' : ''}>已核对充值号码</label>` : '<p class="sub">兑换成功后，可在本单详情中查看卡密。</p>'}</section>
-  <section class="section"><h2>兑换清单</h2>${draft.items.map(orderLine).join('')}${physical ? kv('发货方', provider(draft.fulfillment)) : ''}</section><section class="section"><h2>免疫豆明细</h2>${kv('商品合计', money(total))}${physical ? kv('配送费', restricted(a) ? '该地址暂不可兑' : '包邮') : ''}${kv('当前余额', money(state.balance))}${total <= state.balance ? kv('预计兑换后余额', money(state.balance - total)) : ''}</section>
+  <section class="section"><h2>兑换清单</h2>${draft.items.map(orderLine).join('')}</section><section class="section"><h2>免疫豆明细</h2>${kv('商品合计', money(total))}${physical ? kv('配送费', restricted(a) ? '该地址暂不可兑' : '包邮') : ''}${kv('当前余额', money(state.balance))}${total <= state.balance ? kv('预计兑换后余额', money(state.balance - total)) : ''}</section>
   <div class="pad">${block && !stale ? `<p class="notice warning">${e(block)}</p>` : ''}${stale ? `<p class="notice warning">规格或报价有变，最新合计 ${money(updatedTotal)}。请更新报价，核对后再确认。</p>` : ''}</div>
   ${takebar(`<div class="amount"><span>应付</span><b>${money(total)}</b></div>${stale ? cmd('requote', '更新报价', 'primary') : cmd('submit-order', busy ? '提交中…' : '确认兑换', 'primary', disabled(busy || !!block))}`)}`;
 }
@@ -242,9 +255,8 @@ function addresses(editId = null) {
   return `${header(addressContext ? '选择收货地址' : '收货地址', addressContext ? 'checkout' : 'me')}<div class="pad">${state.addresses.map((a) => `<div class="list-row"><button class="grow a-action" data-cmd="address-pick" data-id="${e(a.id)}">${a.isDefault ? '<span class="pill">默认</span> ' : ''}${addressText(a)}</button>${routeButton(`address/${a.id}`, ic('pencil', 17), 'icon-btn')}</div>`).join('') || empty('map-pin', '暂无收货地址', '新增一个收货地址用于实物配送。')}${routeButton('address/new', ic('plus', 16) + ' 新增地址', 'soft wide mt')}</div>`;
 }
 const orderAfters = (id) => state.aftersales.filter((a) => a.orderId === id);
-const activeAfter = (a) => !['rejected', 'cancelled', 'refunded'].includes(a.status);
 function available(o, i) {
-  if(!['pending_ship','shipped','completed'].includes(o.status))return 0;
+  if(o.isSample||!['pending_ship','shipped','completed'].includes(o.status))return 0;
   const hold = orderAfters(o.id)
     .filter(activeAfter)
     .reduce(
@@ -257,19 +269,70 @@ function available(o, i) {
     );
   return Math.max(0, i.qty - (i.refundedQty || 0) - hold);
 }
+const afterLabel=r=>r.refundIssue?'退款核对中':afterStatus[r.status];
+let showExamples=true;
+
+const released=o=>['failed','cancelled'].includes(o.status);
+function orderAction(o,detail=false){
+  if(o.isSample)return '';
+  const attrs=`data-id="${e(o.id)}"`;
+  let action='';
+  if(o.status==='confirming') action=cmd('cancel-order','取消订单','line-button',attrs);
+  if(o.status==='shipped'&&orderAfters(o.id).filter(activeAfter).every(canCloseOnReceipt))
+    action=cmd('receive','确认收货',detail?'primary':'soft',attrs);
+  return action&&detail?takebar(action):action;
+}
+function receiptNotice(o,afters){
+  if(o.status!=='shipped'||o.isSample)return '';
+  const pending=afters.filter(activeAfter);
+  const due=receiptDueAt(o);
+  const message=!pending.every(canCloseOnReceipt)?'退件或退款处理中，暂不能确认收货。':
+    pending.length?'售后处理中。主动确认收货会关闭尚未寄回的申请。':'';
+  const deadline=due?(pending.length?'自动收货已暂停。':'预计于 '+date(due)+' 自动确认收货。'):'';
+  return message||deadline?`<p class="notice">${e(message+deadline)}</p>`:'';
+}
+function orderCard(o){
+  const amount=o.status==='confirming'?'暂扣':released(o)?'已释放':'实付';
+  const latest=o.shipment?.events.at(-1);
+  return `<article class="panel">
+    <div class="status-row">${o.isSample?'<span class="example-label">示例</span>':''}<small class="minor">${e(date(o.createdAt))} ${o.source==='legacy'?'· 历史订单':''}</small><b class="status">${e(orderStatus[o.status])}</b></div>
+    <button class="a-action" data-to="order/${e(o.id)}" aria-label="查看订单 ${e(o.id)}">${o.items.map(orderLine).join('')}</button>
+    ${latest?routeButton('tracking/'+o.id,ic('truck',15)+'<span>'+e(customerText(latest.title))+'</span>'+ic('chevron-right',14),'track-summary'):''}
+    <div class="order-total">${amount} <b>${money(o.total)}</b>${o.refunded?`<div class="minor">已退回 ${money(o.refunded)}</div>`:''}</div>
+    <div class="actions">
+      ${routeButton('order/'+o.id,'查看详情','line-button')}
+      ${o.shipment?routeButton('tracking/'+o.id,'查看物流','line-button'):''}
+      ${orderAction(o)}
+    </div>
+  </article>`;
+}
+
 function orders() {
-  const filters = ['全部', '确认中', '待发货', '待收货', '已完成', '已退款', '兑换失败', '历史订单'];
-  const rows = state.orders.filter(
-    (o) =>
-      orderFilter === '全部' ||
-      (orderFilter === '历史订单' ? o.source === 'legacy' : orderStatus[o.status] === orderFilter),
-  );
-  return `<header class="titlebar orders-titlebar">${cmd('back', ic('chevron-left', 18) + '我的', 'orders-parent', 'aria-label="返回我的" data-fallback="me"')}<h1>兑换订单</h1>${routeButton('afters', '我的售后 ' + ic('chevron-right', 15), 'tiny-action')}</header><div class="tabs">${filters.map((f) => cmd('order-filter', e(f), f === orderFilter ? 'on' : '', `data-filter="${e(f)}"`)).join('')}</div><div class="panels">${rows.map((o) => `<article class="panel"><div class="status-row"><small class="minor">${e(date(o.createdAt))} ${o.source === 'legacy' ? '· 历史订单' : ''}</small><b class="status">${e(orderStatus[o.status] || o.status)}</b></div><button class="a-action" data-to="order/${e(o.id)}" aria-label="查看订单 ${e(o.id)}">${o.items.map(orderLine).join('')}</button><div class="order-total">${o.status==='confirming'?'暂扣':o.status==='failed'?'已释放':'实付'} <b>${money(o.total)}</b></div><div class="actions">${routeButton(`order/${o.id}`, '查看详情', 'line-button')}${o.status === 'shipped' ? cmd('receive', '确认收货', 'soft', `data-id="${e(o.id)}"`) : ''}</div></article>`).join('') || empty('receipt-text', '暂无此类订单', '兑换记录会在这里更新。')}</div>${bar('me')}`;
+  const filters=['全部','确认中','待发货','待收货','充值处理中','已完成','已退款','已取消','兑换失败','历史订单'];
+  const matches=o=>orderFilter==='全部'||(orderFilter==='历史订单'?o.source==='legacy':orderStatus[o.status]===orderFilter);
+  const orders=state.orders.filter(matches);
+  const examples=state.orderExamples.filter(matches);
+  const rows=showExamples?[...orders,...examples]:orders;
+  return `<header class="titlebar orders-titlebar">${cmd('back',ic('chevron-left',18)+'我的','orders-parent','aria-label="返回我的" data-fallback="me"')}<h1>兑换订单</h1>${routeButton('afters','我的售后 '+ic('chevron-right',15),'tiny-action')}</header>
+    <div class="tabs order-tabs">${filters.map(f=>cmd('order-filter',e(f),f===orderFilter?'on':'',`data-filter="${e(f)}" aria-pressed="${f===orderFilter}"`)).join('')}</div>
+    <div class="order-summary row"><span>共 ${rows.length} 条</span><label><input type="checkbox" id="show-examples" ${showExamples?'checked':''}>显示示例 (${examples.length})</label></div>
+    <div class="panels">${rows.map(orderCard).join('')||empty('receipt-text','暂无此类订单','兑换记录会在这里更新。')}</div>${bar('me')}`;
+}
+
+function tracking(id){
+  const o=byOrder(id);
+  if(!o?.shipment)return missing();
+  const {carrier,tracking:waybill,events,updatedAt}=o.shipment;
+  return `${header(o.isSample?'物流详情 · 示例':'物流详情',afterOrigin()==='order'?'order/'+id:'orders')}
+    <div class="heading-status">${ic('truck',28)}<div><h2>${e(carrier)}</h2><p>${e(customerText(events.at(-1)?.title))}</p></div></div>
+    <section class="section">${kv('快递单号',e(waybill)+' '+cmd('copy-tracking','复制','tiny-action',`data-id="${e(id)}"`))}${kv('订单编号',e(o.id))}</section>
+    <section class="section"><div class="section-head"><h2>物流轨迹</h2>${o.isSample?'':cmd('refresh-tracking',ic('refresh-cw',15)+' 更新物流','tiny-action',`data-id="${e(id)}"`)}</div>
+    <p class="sub">更新于 ${e(date(updatedAt))}</p>${historyTimeline(events)}</section>`;
 }
 const historyTimeline = (events = []) =>
   `<ul class="timeline">${[...events]
     .reverse()
-    .map((v) => `<li>${e(v.title)}<small>${e(date(v.time))}</small></li>`)
+    .map((v) => `<li>${e(customerText(v.title))}<small>${e(date(v.time))}</small></li>`)
     .join('')}</ul>`;
 function orderDetail(id) {
   const o = byOrder(id);
@@ -285,15 +348,16 @@ function orderDetail(id) {
   const getName = value => value==='redpacket'?'红包券码':value==='video'?'会员兑换码':'卡密';
   const codeName = getName(o.subtype);
   const rights = o.delivery?.entitlements || (o.delivery?.codes || [o.delivery?.code]).filter(Boolean).map(code=>({code,expiresAt:o.delivery.expiresAt,rulesText:o.items[0]?.rulesText,name:o.items[0]?.name}));
-  return `${header('订单详情', 'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
-  ${o.shipment ? `<section class="section"><h2>物流信息</h2>${kv('承运商', e(o.shipment.carrier))}${kv('运单号', e(o.shipment.tracking))}</section>` : ''}
+  return `${header(o.isSample?'订单详情 · 示例':'订单详情', 'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.isSample ? '只读示例，不影响免疫豆余额' : o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
+  ${receiptNotice(o,afters)}
+  ${o.shipment?`<section class="section"><div class="section-head"><h2>物流信息</h2>${routeButton('tracking/'+id+'?from=order','查看物流 '+ic('chevron-right',14),'tiny-action')}</div><p class="sub">${e(customerText(o.shipment.events.at(-1)?.title))}</p>${kv('承运商',e(o.shipment.carrier))}${kv('运单号',e(o.shipment.tracking))}</section>`:''}
   ${o.address ? `<section class="section"><h2>收货信息</h2><div class="mt">${addressText(o.address)}</div></section>` : ''}
-  ${o.kind === 'card' && o.delivery ? `<section class="section"><div class="section-head"><h2>我的${codeName} · ${rights.length} 张</h2>${cmd('card-toggle', cardVisible === id ? '收起'+codeName : '领取'+codeName, 'soft', `data-id="${e(id)}"`)}</div>${rights.map((entitlement,n)=>`<div class="code-entitlement"><b>${e(entitlement.name)} ${e(entitlement.variant)}</b><div class="list-row"><span class="code">${cardVisible===id?e(entitlement.code):'•••• •••• ••••'}</span>${cardVisible===id?cmd('card-copy','复制'+codeName,'line-button',`data-id="${e(id)}" data-index="${n}"`):''}</div>${kv('有效期',e(String(entitlement.expiresAt||o.delivery.expiresAt||'').slice(0,10)))}${entitlement.rulesText?`<p class="rule-snapshot">${e(entitlement.rulesText)}</p>`:''}</div>`).join('')}</section>` : ''}
+  ${o.kind === 'card' && o.delivery ? `<section class="section"><div class="section-head"><h2>我的${codeName} · ${rights.length} 张</h2>${cmd('card-toggle', cardVisible === id ? '收起'+codeName : '领取'+codeName, 'soft', `data-id="${e(id)}"`)}</div>${rights.map((entitlement,n)=>`<div class="code-entitlement"><b>${e(entitlement.name)} ${e(entitlement.variant)}</b><div class="list-row"><span class="code">${cardVisible===id?e(entitlement.code):'•••• •••• ••••'}</span>${cardVisible===id?cmd('card-copy','复制'+codeName,'line-button',`data-id="${e(id)}" data-index="${n}"`):''}</div>${kv('有效期',e(String(entitlement.expiresAt||o.delivery.expiresAt||'').slice(0,10)))}${entitlement.rulesText?`<p class="rule-snapshot">${e(customerText(entitlement.rulesText))}</p>`:''}</div>`).join('')}</section>` : ''}
   ${o.kind === 'recharge' ? `<section class="section"><h2>直充信息</h2>${kv('充值账号', e(mask(o.account)))}${kv('到账状态', e(deliveryStatus))}</section>` : ''}
   <section class="section"><h2>兑换商品</h2>${o.items.map((i, n) => `${orderLine(i)}${o.kind === 'physical' && available(o, i) > 0 && (o.status !== 'pending_ship' || n === 0) ? `<div class="actions">${routeButton(`apply/${id}/${n}`, o.status === 'pending_ship' ? '申请整单退款' : '申请退货', 'line-button')}</div>` : ''}`).join('')}</section>
-  ${afters.length ? `<section class="section"><h2>售后服务</h2>${afters.map((a) => link(`after/${a.id}?from=order`, 'rotate-ccw', afterStatus[a.status], money(a.amount))).join('')}</section>` : ''}
-  <section class="section"><h2>订单信息</h2>${kv('订单编号', e(o.id))}${kv('商品来源', o.fulfillment === 'platform' ? '平台自营' : '第三方选品')}${kv(o.kind === 'physical' ? '发货方' : '交付方', provider(o.fulfillment))}${kv('兑换时间', e(date(o.createdAt)))}${kv(o.status==='confirming'?'暂扣免疫豆':o.status==='failed'?'已释放免疫豆':'实付免疫豆', money(o.total))}${kv('已退免疫豆', money(o.refunded))}</section><section class="section"><h2>订单进度</h2>${historyTimeline(o.timeline)}</section>
-  ${o.status === 'shipped' ? takebar(cmd('receive', '确认收货', 'primary', `data-id="${e(id)}"`)) : ''}`;
+  ${afters.length ? `<section class="section"><h2>售后服务</h2>${afters.map((a) => link(`after/${a.id}?from=order`, 'rotate-ccw', afterLabel(a), money(a.amount))).join('')}</section>` : ''}
+  <section class="section"><h2>订单信息</h2>${kv('订单编号', e(o.id))}${kv('兑换时间', e(date(o.createdAt)))}${kv(o.status==='confirming'?'暂扣免疫豆':released(o)?'已释放免疫豆':'实付免疫豆', money(o.total))}${kv('已退免疫豆', money(o.refunded))}</section><section class="section"><h2>订单进度</h2>${historyTimeline(o.timeline)}</section>
+  ${orderAction(o,true)}`;
 }
 function applyAfter(id, idx) {
   const o = byOrder(id),
@@ -310,7 +374,7 @@ function afterList() {
     state.aftersales
       .map(
         (a) =>
-          `<article class="panel"><div class="row"><span class="minor">${e(a.id)}</span><strong class="status">${e(afterStatus[a.status])}</strong></div>${(
+          `<article class="panel"><div class="row"><span class="minor">${e(a.id)}</span><strong class="status">${e(afterLabel(a))}</strong></div>${(
             a.items || [a]
           )
             .map((i) => {
@@ -331,18 +395,18 @@ function afterDetail(id) {
   if (!a) return missing();
   const origin = afterOrigin();
   const parent = origin === 'order' ? `order/${a.orderId}` : origin === 'me' ? 'afters?from=me' : 'afters';
-  return `${header('售后详情', parent)}<div class="heading-status">${ic('rotate-ccw', 27)}<div><h2>${e(afterStatus[a.status])}</h2><p>${a.status === 'refunded' ? '免疫豆已退回账户' : a.requiresReturn ? '实物退货退款' : '订单退款'}</p></div></div>
-  <section class="section"><h2>申请信息</h2>${kv('售后编号', e(a.id))}${kv('原订单', routeButton(`order/${a.orderId}`, e(a.orderId) + ' ' + ic('chevron-right', 14), 'tiny-action'))}${kv('申请原因', e(a.reason))}${kv('申请数量', String(a.qty))}${kv('退款金额', money(a.amount))}${a.note ? kv('处理说明', e(a.note)) : ''}${a.tracking ? kv('寄回物流', e(a.carrier) + ' ' + e(a.tracking)) : ''}</section>
-  ${a.status === 'awaiting_return' ? `<section class="section"><h2>退货寄回</h2><p class="notice">${e(a.returnAddress || '演示收件点：上海市浦东新区云桥路 18 号，迈戈售后组。请使用演示单号，无需实际寄件。')}</p><form id="return-send" data-id="${e(id)}"><label class="field">快递公司<select name="carrier" required><option>顺丰速运</option><option>中通快递</option><option>圆通速递</option><option>京东物流</option><option>其他快递</option></select></label>${field('快递单号', 'tracking', '', 'placeholder="输入寄回单号" maxlength="40"')}<button class="primary wide">提交寄回物流</button></form></section>` : ''}
+  return `${header('售后详情', parent)}<div class="heading-status">${ic('rotate-ccw', 27)}<div><h2>${e(afterLabel(a))}</h2><p>${a.status==='closed'?e(a.closeReason):a.status === 'refunded' ? '免疫豆已退回账户' : a.requiresReturn ? '实物退货退款' : '订单退款'}</p></div></div>
+  <section class="section"><h2>申请信息</h2>${kv('售后编号', e(a.id))}${kv('原订单', routeButton(`order/${a.orderId}`, e(a.orderId) + ' ' + ic('chevron-right', 14), 'tiny-action'))}${kv('申请原因', e(a.reason))}${kv('申请数量', String(a.qty))}${kv('申请金额', money(a.amount))}${a.status!=='closed' && a.note ? kv('处理说明', e(customerText(a.note))) : ''}${a.tracking ? kv('寄回物流', e(a.carrier) + ' ' + e(a.tracking)) : ''}</section>
+  ${a.status === 'awaiting_return' ? `<section class="section"><h2>退货寄回</h2><p class="notice">${e(customerText(a.returnAddress || '演示收件点：上海市浦东新区云桥路 18 号，商城售后组。请使用演示单号，无需实际寄件。'))}</p><form id="return-send" data-id="${e(id)}"><label class="field">快递公司<select name="carrier" required><option>顺丰速运</option><option>中通快递</option><option>圆通速递</option><option>京东物流</option><option>其他快递</option></select></label>${field('快递单号', 'tracking', '', 'placeholder="输入寄回单号" maxlength="40"')}<button class="primary wide">提交寄回物流</button></form></section>` : ''}
   <section class="section"><h2>售后进度</h2>${historyTimeline(a.timeline)}${['requested', 'awaiting_return'].includes(a.status) ? cmd('after-cancel', '撤销申请', 'line-button', `data-id="${e(a.id)}"`) : ''}</section>`;
 }
 function result(id) {
   const o = byOrder(id);
   if (!o) return missing();
-  if(o.status==='confirming'||o.status==='failed'){
+  if(o.status==='confirming'||released(o)){
     const held=o.status==='confirming';
-    const message=held?'暂扣 '+money(o.total)+'，正在核对原单。无需重复兑换。':'渠道未接单，已释放 '+money(o.total)+'。';
-    return `${header('兑换结果','orders')}<div class="result-page"><div class="result-icon">${ic(held?'clock':'rotate-ccw',31)}</div><h1>${held?'兑换确认中':'兑换未完成'}</h1><p>${message}<br>可用余额 ${money(state.balance)}</p>${routeButton('order/'+id,'查看订单','primary wide')}${routeButton('home','继续逛商城','line-button mt wide')}</div>`;
+    const message=held?'暂扣 '+money(o.total)+'，正在核对原单。无需重复兑换。':orderStatus[o.status]+'，已释放 '+money(o.total)+'。';
+    return `${header('兑换结果','orders')}<div class="result-page"><div class="result-icon">${ic(held?'clock':'rotate-ccw',31)}</div><h1>${held?'兑换确认中':orderStatus[o.status]}</h1><p>${message}<br>可用余额 ${money(state.balance)}</p>${routeButton('order/'+id,'查看订单','primary wide')}${routeButton('home','继续逛商城','line-button mt wide')}</div>`;
   }
   return `${header('兑换结果', 'orders')}<div class="result-page"><div class="result-icon">${ic('check', 31)}</div><h1>兑换成功</h1><p>已扣除 ${money(o.total)}，余额 ${money(state.balance)}。<br>${o.kind === 'physical' ? '可在订单中跟踪发货和物流进度。' : o.kind === 'card' ? '卡券已发放，可在订单详情查看。' : '充值已受理，可在订单详情查看进度。'}</p>${routeButton(`order/${id}`, '查看订单', 'primary wide')}${routeButton('home', '继续逛商城', 'line-button mt wide')}</div>`;
 }
@@ -379,12 +443,21 @@ function render() {
     addresses: () => addresses(),
     address: () => addresses(id),
     order: () => orderDetail(id),
+    tracking: () => tracking(id),
     product: () => browse.product(id),
     apply: () => applyAfter(id, n),
     after: () => afterDetail(id),
     result: () => result(id),
   };
+  const tabsOffset=app.querySelector('.order-tabs')?.scrollLeft;
   app.innerHTML = (views[view] || missing)();
+  if (view==='orders') {
+    const tabs=app.querySelector('.order-tabs');
+    if(tabsOffset!=null) tabs.scrollLeft=tabsOffset;
+    const selected=tabs.querySelector('.on');
+    if(selected && (selected.offsetLeft<tabs.scrollLeft || selected.offsetLeft+selected.offsetWidth>tabs.scrollLeft+tabs.clientWidth))
+      tabs.scrollLeft=selected.offsetLeft-(tabs.clientWidth-selected.offsetWidth)/2;
+  }
 }
 function update(next) {
   if (!next?.products) return;
@@ -417,7 +490,7 @@ window.addEventListener('hashchange', () => {
   browse.navigationChanged();
   if (v === 'addresses' && !previousRoute.startsWith('address') && previousRoute !== 'checkout')
     addressContext = '';
-  if (v === 'orders' && previousRoute !== 'me' && !previousRoute.startsWith('order/')) orderFilter='全部';
+  if (v === 'orders' && previousRoute !== 'me' && !previousRoute.startsWith('order/') && !previousRoute.startsWith('tracking/')) orderFilter='全部';
   previousRoute = route().join('/');
   render();
   window.scrollTo(
@@ -458,6 +531,12 @@ async function guarded(work) {
     busy = false;
   }
 }
+app.addEventListener('change', ev => {
+  if (ev.target.id !== 'show-examples') return;
+  showExamples=ev.target.checked;
+  render();
+  document.getElementById('show-examples').focus({preventScroll:true});
+});
 app.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-to],[data-cmd],[data-browse]');
   if (!el || el.disabled) return;
@@ -503,6 +582,20 @@ app.addEventListener('click', async (ev) => {
     storeDraft();
     render();
     notice('报价已更新，请确认');
+    return;
+  }
+
+  if(action==='copy-tracking'){
+    try{await navigator.clipboard.writeText(byOrder(id).shipment.tracking);notice('快递单号已复制');}
+    catch{notice('可长按单号复制');}
+    return;
+  }
+  if(action==='refresh-tracking'){
+    if(byOrder(id)?.fulfillment!=='maige')return notice('暂无新物流信息');
+    await guarded(async()=>{
+      const result=await act('channel.refresh',{orderId:id});
+      notice(result.changed?'物流已更新':'暂无新物流信息');
+    });
     return;
   }
   if (action === 'order-filter') {
@@ -575,10 +668,17 @@ app.addEventListener('click', async (ev) => {
         el.disabled = false;
         el.textContent = '确认兑换';
       }
+    } else if (action === 'cancel-order') {
+      if (!(await ask('取消这笔兑换？','取消成功后，将释放暂扣的 '+money(byOrder(id).total)+' 和商品库存。','确认取消'))) return;
+      await act('order.cancel',{orderId:id});
+      notice('订单已取消，暂扣已释放');
     } else if (action === 'receive') {
-      if (!(await ask('确认已收到商品？', '请核对包裹后确认收货。', '确认收货'))) return;
-      await act('order.receive', { orderId: id });
-      notice('已确认收货');
+      const pending=orderAfters(id).filter(activeAfter);
+      if(!pending.every(canCloseOnReceipt))return notice('退件或退款处理中，暂不能确认收货');
+      const message=pending.length?`确认收货会同时关闭本单 ${pending.length} 笔未寄回的售后申请，本次不退豆。若已寄回商品，请返回售后填写单号。`:'请核对包裹后确认收货。';
+      if (!(await ask('确认已收到商品？',message,pending.length?'确认收货并关闭售后':'确认收货'))) return;
+      await act('order.receive', { orderId: id,afterIds:pending.map(r=>r.id) });
+      notice(pending.length?'已确认收货，相关售后已关闭':'已确认收货');
     } else if (action === 'after-cancel') {
       if (!(await ask('撤销售后申请？', '撤销后本次售后将结束。', '确认撤销'))) return;
       await act('after.cancel', { afterId: id });

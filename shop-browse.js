@@ -1,4 +1,5 @@
 import { esc, icon } from './shared.js';
+import { customerText } from './shop-copy.js';
 
 const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
 const money = (n) => fmt(n) + ' 免疫豆';
@@ -103,7 +104,7 @@ export class ShopBrowse {
   tile(row,scope) {
     const {p,skus}=row,s=skus[0],range=skus.some(x=>x.price!==s.price);
     return '<button class="product-tile" data-to="'+esc(this.detailHash(p,s,scope))+'"><div class="product-image"><img loading="lazy" src="'+productImage(s.image,p.image)+'" alt="'+esc(p.name)+'"></div><h3>'+esc(p.name)+'</h3><p class="sub">'
-      +(p.productSource==='platform'?'<span class="self-label">自营</span>':'')+esc(p.subtitle||p.subcategory||p.category)+'</p><div class="tile-bottom"><span class="price"><strong>'+fmt(s.price)+'</strong><small>免疫豆'+(range?'起':'')+'</small></span><small>'+skus.length+' 个规格</small></div></button>';
+      +esc(p.subtitle||p.subcategory||p.category)+'</p><div class="tile-bottom"><span class="price"><strong>'+fmt(s.price)+'</strong><small>免疫豆'+(range?'起':'')+'</small></span><small>'+skus.length+' 个规格</small></div></button>';
   }
   catalog(scope) {
     const rows=this.entries(scope);
@@ -147,15 +148,20 @@ export class ShopBrowse {
   product(id) {
     const ctx=this.detailContext(id);
     if(!ctx.p)return this.header('商品详情')+'<div class="empty">商品不存在</div>';
+    if(ctx.p.removedAt||ctx.p.skus.some(sk=>sk.id===ctx.initial&&sk.removedAt)){
+      this.setSelection([],ctx.initial);
+      return this.header('商品详情',ctx.scope)+'<div class="empty">'+icon('package-open',27)+
+        '<h3>'+(ctx.p.removedAt?'商品已下架':'该规格已下架')+'</h3><button data-to="home" class="soft">返回商城</button></div>';
+    }
     if(ctx.p.subtype!=='physical')return this.virtualPage(pathOf(),ctx.p.subtype,zoneDetails[ctx.p.subtype]?.name||ctx.p.name,ctx);
     const {p,scope,skus}=ctx;
     this.setSelection(skus,ctx.initial);
     const sku=this.activeSku(skus);
-    const provider=p.productSource==='platform'?'平台自营 · 专家说发货':'第三方选品 · 迈戈发货';
+
     return this.header('商品详情',scope)+'<div class="detail-image"><img class="detail-img" src="'+productImage(sku?.image,p.image)+'" alt="'+esc(p.name)+'"></div><div class="pad detail-intro">'
       +(sku?'<span class="price"><strong>'+fmt(sku.price)+'</strong><small>免疫豆</small></span>':'<b>暂不可兑</b>')+'<h1>'+esc(p.name)+'</h1><p class="sub">'+esc(p.subtitle||p.subcategory||p.category)+'</p></div>'
       +'<section class="section"><h2>兑换规格</h2>'+button('sheet-select','<span class="grow"><b>'+esc(sku?.variant||'当前条件下无可兑换规格')+'</b><small class="sub">'+skus.length+' 个可选规格</small></span>'+icon('chevron-right',18),'list-row',disabled(!sku))+'</section>'
-      +'<section class="section info-list"><h2>商品与服务</h2><p>'+esc(p.productType)+' · '+provider+'</p>'+(p.description?'<p class="product-description">'+esc(p.description)+'</p>':'')+'<p>配送范围内包邮。发货前可申请整单退款，发货后按包裹和可退数量申请退货。</p></section>'
+      +'<section class="section info-list"><h2>商品与服务</h2><p>'+esc(p.productType)+'</p>'+(p.description?'<p class="product-description">'+esc(p.description)+'</p>':'')+'<p>配送范围内包邮。发货前可申请整单退款，发货后按包裹和可退数量申请退货。</p></section>'
       +'<div class="takebar"><button data-to="cart" class="link-icon">'+icon('shopping-cart',19)+'购物车</button>'+button('sheet-cart','加入购物车','soft',disabled(!sku))+button('sheet-buy',sku?'立即兑换':'暂不可兑','primary',disabled(!sku))+'</div>';
   }
   setSelection(skus,initial) {
@@ -198,7 +204,7 @@ export class ShopBrowse {
     return top+account+'<section class="section zone-section">'+filters
       +(firstAxis?'<h2>选择'+firstAxis+'</h2><div class="choices axis-list">'+firstAxisButtons+'</div>':'')
       +'<h2>'+({topup:'选择充值面额',video:'选择会员时长',redpacket:'选择红包面额'}[type])+'</h2><div class="zone-options">'+options+'</div></section>'
-      +(type==='topup'?'':'<section class="section info-list"><h2>使用规则</h2><p>'+esc(rules)+'</p>'+ (type==='redpacket'?'<p>有效期以券面和订单标注为准。</p>':'')+'</section>')
+      +(type==='topup'?'':'<section class="section info-list"><h2>使用规则</h2><p>'+esc(customerText(rules))+'</p>'+ (type==='redpacket'?'<p>有效期以券面和订单标注为准。</p>':'')+'</section>')
       +'<div class="takebar"><div class="amount"><span>应付</span><b>'+ (needsFace?'待选面额':money(selected.s.price*(selected.s.minQty||1)))+'</b></div>'+button('zone-buy',opts.action,'primary',disabled(needsFace))+'</div>';
   }
   openSheet(kind) {

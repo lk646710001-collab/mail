@@ -379,11 +379,6 @@ strong,
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.self-label {
-  margin-right: 5px;
-  color: var(--green);
-  font-weight: 650;
-}
 .product-description {
   white-space: pre-line;
 }
@@ -697,6 +692,49 @@ strong,
 .takebar .primary.checkout {
   flex: 0 0 auto;
 }
+.order-tabs { position: relative; }
+.order-summary {
+  padding: 0 16px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.order-summary label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.order-summary input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--action);
+}
+.example-label {
+  padding: 2px 6px;
+  background: #f0f3f5;
+  color: #4f5e6c;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.track-summary {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  align-items: center;
+  background: #f4f7f2;
+  color: #36644d;
+  font-size: 12px;
+  text-align: left;
+  padding: 9px 10px;
+  margin: 5px 0 10px;
+  border-radius: 6px;
+}
+.track-summary span {flex: 1; overflow-wrap: anywhere}
+.status-row {gap: 6px; font-size: 13px; flex-wrap: wrap}
+.status-row .minor {margin-right:auto}
+.kv > span:last-child,.timeline li {overflow-wrap:anywhere}
 .tabs {
   display: flex;
   gap: 6px;

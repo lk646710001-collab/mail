@@ -1,17 +1,18 @@
 import { publicState, transact, migrateState } from './domain.js';
 import { createSeed } from './seed.js';
+import { nextChannelEvent } from './fulfillment.js';
 
 const databaseName = 'expert-mall-demo:' + new URL('.', import.meta.url).pathname;
 const storeName = 'demo';
 const stateKey = 'state';
 const changeKey = databaseName + ':changed';
 const listeners = new Set();
-let connection, latest, channel, watching = false;
+let connection, latest, channel, channelTimer, watching = false;
 
 function database() {
   if (connection) return connection;
   connection = new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 4);
+    const request = indexedDB.open(databaseName, 6);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) {
         request.result.createObjectStore(storeName).add(createSeed(), stateKey);
@@ -64,7 +65,24 @@ async function access(action) {
 function deliver(state) {
   if (latest && latest.version >= state.version) return;
   latest = publicState(state);
+  scheduleChannel();
   for (const listener of listeners) listener(latest);
+}
+
+// Each tab can wake the demo feed. Recheck the due event inside the write transaction.
+function scheduleChannel(){
+  clearTimeout(channelTimer);
+  const event=nextChannelEvent(latest);
+  if(!event)return;
+  channelTimer=setTimeout(async()=>{
+    try{
+      const result=await act('channel.poll');
+      if(result.changed===false)scheduleChannel();
+    }catch(error){
+      console.warn('渠道同步暂未完成',error);
+      channelTimer=setTimeout(scheduleChannel,10000);
+    }
+  },Math.min(event.delay+40,2147483647));
 }
 
 async function refresh() {
@@ -105,6 +123,7 @@ export async function act(type, payload = {}) {
   const { state, result } = await access({ ...payload, type });
   // Only announce a change after the transaction has committed to disk.
   deliver(state);
+  if(result.changed===false)return result;
   if (channel) channel.postMessage(state.version);
   else {
     try { localStorage.setItem(changeKey, String(state.version)); }

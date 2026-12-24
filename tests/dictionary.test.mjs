@@ -24,7 +24,7 @@ test('旧版自营商品、类目定价、分组、历史订单可迁移，重�
   old.groups[0].categories=['居家生活'];
   old.settings.categoryRules={居家生活:{mode:'fixed',value:5}};
   const s=migrateState(old);
-  assert.equal(s.schemaVersion,4);
+  assert.equal(s.schemaVersion,6);
   assert.equal(s.products[0].productSource,'platform');
   assert.equal(s.products[0].categoryId,'home');
   assert.equal(s.products[0].price,1380);

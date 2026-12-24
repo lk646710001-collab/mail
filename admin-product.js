@@ -8,6 +8,11 @@ const numeric=(name,label,value,min,max,step=1,extra='')=>
   `<input type="number" name="${name}" aria-label="${label}" value="${esc(value??'')}" min="${min}" max="${max}" step="${step}" ${extra}>`;
 const rowTemplate=()=>({variant:'',stock:0,minQty:1,onSale:false});
 
+export function codePair(type,platform,channel,local=false){
+  const code=(label,value)=>`<span>${label} ${type} <code>${esc(value)}</code></span>`;
+  return `<div class="pe-codes">${code('平台',platform||'保存后生成')}${local?'':code('迈戈',channel||'未匹配')}</div>`;
+}
+
 export async function readImage(file,limit=900){
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)
     throw new Error('请选择 10 MB 以内的 JPG、PNG 或 WebP 图片');
@@ -37,23 +42,25 @@ export function productEditor({p,state,layer,open,footer,skuId}){
     return `<div class="pe-sku" data-sku="${esc(sk.id||'')}">
       <div class="pe-spec">
         <label>规格名称${local?`<input name="variant" value="${esc(sk.variant)}" maxlength="64" placeholder="如 云雾白 · 500 mL" required>`:`<strong>${esc(sk.variant)}</strong>`}</label>
-        ${sk.id?`<small>${esc(sk.id)}</small>`:''}
       </div>
       <label>计价基价（元）${numeric('base','计价基价（元）',value,0.01,1000000,0.01,local?'required':`placeholder="跟随 ${money(sk.basePrice)}"`)}
         ${local?'':`<small>渠道 ${money(sk.basePrice)} <button type="button" class="link" data-follow>跟随</button></small>`}</label>
-      <label>库存${numeric('stock','库存',sk.stock,0,999999,1,local?'required':'readonly')}</label>
+      <label>可用库存${numeric('stock','可用库存',sk.stock,0,999999,1,local?'required':'readonly')}
+        <small>暂扣 ${esc(sk.reservedStock||0)}</small></label>
       <label>起订量${numeric('minQty','起订量',sk.minQty,1,999,1,local?'required':'readonly')}</label>
       <div><label>规格加价<select name="mode">${options([['inherit','跟随规则'],['percent','百分比 %'],['fixed','固定金额 ¥']],ruleMode)}</select></label>
         ${numeric('amount','加价值',sk.rule?.value??0,0,10000,0.01,'required')}</div>
       <div class="pe-quote"><span>售价 / 免疫豆</span><output></output></div>
       <div class="pe-switch"><label><input type="checkbox" name="onSale" ${sk.onSale?'checked':''}>上架</label>
         ${local?`<button type="button" class="link" data-remove ${locked?'disabled title="已有订单，请下架保留"':''}>移除</button>`:''}</div>
+      ${codePair('SKU',sk.platformSkuId,sk.channelSkuId,local)}
       <small class="pe-reason c-warn" hidden></small>
     </div>`;
   };
   const skus=p?.skus||[{...rowTemplate(),variant:'默认规格'}];
   open(p?'编辑商品':'新增自营商品',`<form class="pe" data-cform="product">
     <div class="pe-title"><h3>基本信息</h3><span>${icon('truck',15)} ${local?'平台自营 · 平台发货':'迈戈选品 · 迈戈履约'}</span></div>
+    ${codePair('SPU',p?.platformSpuId,p?.channelSpuId,local)}
     <div class="pe-basic">
       <div class="pe-cover">
         <img alt="商品主图" src="${esc(image)}">
@@ -75,7 +82,8 @@ export function productEditor({p,state,layer,open,footer,skuId}){
     </div>
     <div class="pe-rate">${icon('coins',17)}<span data-rule></span><span>1 元 = ${ratio} 免疫豆，单件向上取整</span></div>
     <div class="pe-rows">${skus.map(skuRow).join('')}</div>
-    ${footer(p?'保存修改':'保存商品','<span class="pe-summary" aria-live="polite"></span>')}
+    ${footer(p?'保存修改':'保存商品','<span class="pe-summary" aria-live="polite"></span>'+
+      (local?'':'<button type="button" class="secondary c-remove" data-catalog="removeProduct" data-id="'+esc(p.id)+'">移除商品</button>'))}
   </form>`,true);
   const form=layer.querySelector('.pe');
   const fields=form.elements;
