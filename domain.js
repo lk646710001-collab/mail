@@ -1,9 +1,12 @@
 const randomUUID = () => globalThis.crypto.randomUUID();
-import { channelOfferPool, orderExamples } from './seed.js';
-import { recordOperation, sampleAuditLog } from './audit.js';
-import { maigeTracking, nextChannelEvent, activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js';
-import { instantiateSpu, offerView, skuQuote, updateSummaries, upgradeCatalog, productCodes } from './catalog.js';
-import { templates, categoryByKey, assignLabels, references } from './dictionary.js';
+import { channelOfferPool, orderExamples } from './seed.js?v=3.4.0';
+import { ticketExamples } from './marketing-seed.js?v=3.4.0';
+import { checkoutQuote, refundPart } from './marketing.js?v=3.4.0';
+import { marketingAction, reserveBenefits, settleBenefits } from './marketing-actions.js?v=3.4.0';
+import { recordOperation, sampleAuditLog } from './audit.js?v=3.4.0';
+import { maigeTracking, nextChannelEvent, activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js?v=3.4.0';
+import { instantiateSpu, offerView, skuQuote, updateSummaries, upgradeCatalog, productCodes } from './catalog.js?v=3.4.0';
+import { templates, categoryByKey, assignLabels, references } from './dictionary.js?v=3.4.0';
 
 const text = (s, max = 160) => typeof s === 'string' ? s.trim().slice(0, max) : '';
 const time = () => new Date().toISOString();
@@ -32,13 +35,15 @@ function postLedger(s, o, delta, title,kind='debit') {
   check(s.balance + delta >= 0, '可用免疫豆不足，还差 ' + (-(s.balance + delta)) + ' 豆');
   s.balance += delta;
   s.ledger.unshift({id:id('LS'),uid:o.uid,orderId:o.id,kind,amount:kind==='debit'?-o.total:delta,
+    flashIds:o.flashIds||[],couponId:o.couponId||'',originalTotal:o.originalTotal??o.total,
+    flashDiscount:o.flashDiscount||0,couponDiscount:o.couponDiscount||0,paidTotal:o.payment==='paid'||kind==='debit'?o.total:0,
     delta,balance:s.balance,held:s.held,title,createdAt:time()});
 }
 export const migrateState=s=>upgradeCatalog(s,channelOfferPool);
 export function publicState(input) {
   const s=migrateState(input);
   const { requests,channelChanges,stockPools,...view } = s;
-  return {...view,orderExamples:orderExamples(s),auditLog:[...s.auditLog,...sampleAuditLog(s.demoStartedAt)],channelOffers:offerView(s,channelOfferPool)};
+  return {...view,ticketExamples:ticketExamples(s),orderExamples:orderExamples(s),auditLog:[...s.auditLog,...sampleAuditLog(s.demoStartedAt)],channelOffers:offerView(s,channelOfferPool)};
 }
 function findSku(p,item) {
   const sk=item.skuId?p.skus.find(sk=>sk.id===item.skuId):p.skus.find(sk=>sk.variant===(item.variant||p.variants[0]));
@@ -111,15 +116,23 @@ function createOrder(s, a) {
   if (address) check(!/(新疆|西藏|香港|澳门|台湾)/.test(address.region), '该地区暂不支持包邮兑换，请更换收货地址');
   const account = kind === 'recharge' ? text(a.account,32) : '';
   if (kind === 'recharge') check(/^1\d{10}$/.test(account), '请输入正确的 11 位充值手机号');
-  const total = items.reduce((sum,line) => sum + line.price * line.qty,0);
+  const quote=checkoutQuote(s,items,a.couponId||'');
+  check(!quote.error,quote.error);
+  check(a.promotionKey===quote.key||(!a.promotionKey&&!quote.couponId&&!quote.flashDiscount),
+    '活动或优惠有变化，请重新确认订单金额');
+  const {total,originalTotal,flashDiscount,couponDiscount,couponId,couponName,couponBatchId}=quote;
+  const flashIds=[...new Set(quote.items.map(row=>row.flashId).filter(Boolean))];
+  for(const [i,line] of items.entries())Object.assign(line,quote.items[i]);
   check(s.balance >= total, '可用免疫豆不足，还差 ' + (total-s.balance) + ' 豆');
   const createdAt = time();
   const key = id('EX');
   const o = {id:key,channelId:null,fulfillment,source:'native',uid:s.uid,kind,subtype:items[0].subtype,
-    status:'confirming',stockStatus:'held',
+    status:'confirming',stockStatus:'held',originalTotal,flashIds,flashDiscount,couponDiscount,couponId,couponName,couponBatchId,
     items,total,refunded:0,createdAt,updatedAt:createdAt,address:address ? {...address} : null,account,
     shipment:null,delivery:null,timeline:[{title:'专家说商城已生成订单',time:createdAt}]};
   s.orders.unshift(o);
+  reserveBenefits(s,o);
+  if(couponId||flashIds.length)note(o,couponId?'优惠券已锁定':'秒杀资格及名额已锁定');
   for(const line of items)changeStock(s,findSku(product(s,line.productId),line),-line.qty);
   note(o,'库存已暂扣，等待兑换确认');
   if(fulfillment==='platform'){
@@ -149,6 +162,7 @@ function completeOrder(s,o){
   const {kind,items}=o;
   check(o.stockStatus==='held','库存占用与订单状态不一致');
   o.stockStatus='deducted';
+  settleBenefits(s,o,true);
   o.payment='paid';
   o.status=kind==='physical'?'pending_ship':kind==='card'?'completed':'processing';
   for(const line of items)product(s,line.productId).redeemed+=line.qty;
@@ -170,6 +184,8 @@ function releaseOrder(s,o,cancelled){
   s.held-=o.total;
   o.status=cancelled?'cancelled':'failed';
   o.stockStatus=o.payment='released';
+  settleBenefits(s,o,false);
+  if(o.couponId||o.flashIds?.length)note(o,o.couponId?'优惠券已解锁':'秒杀资格及名额已释放');
   for(const line of o.items){
     const sk=findSku(product(s,line.productId),line);
     const unavailable=Math.min(sk.stockShortfall||0,line.qty);
@@ -293,19 +309,23 @@ function createAfter(s,a) {
     const remaining = row.qty-row.refundedQty-reserved;
     const qty = whole ? remaining : integer(a.qty,1,row.qty,'请确认申请数量');
     check(qty > 0 && qty <= remaining,'可退数量不足或已有同商品申请');
-    return {productId:row.productId,skuId:row.skuId,variant:row.variant,qty};
+    return {productId:row.productId,skuId:row.skuId,variant:row.variant,qty,...refundPart(s,o,row,qty)};
   });
-  const amount = items.reduce((n,part)=>n+part.qty*o.items.find(r=>sameLine(r,part)).price,0);
+  const amount = items.reduce((n,part)=>n+part.amount,0);
   const r = openAfter(s,o,{productId:line.productId,skuId:line.skuId,variant:line.variant,qty:items.reduce((n,x)=>n+x.qty,0),
     items,amount,reason,requiresReturn:!whole});
   return {id:r.id};
 }
 function settleRefund(s,o,r) {
-  check(r.amount>0 && o.refunded+r.amount<=o.total,'退豆金额超过原单剩余实扣');
+  check((r.amount>0||r.amount===0&&o.kind==='physical'&&r.items.every(p=>p.amount===0))&&
+    o.refunded+r.amount<=o.total,'退豆金额超过原单剩余实扣');
   for (const part of r.items) {
     const line = o.items.find(row => sameLine(row,part));
     check(line && part.qty <= line.qty-line.refundedQty,'退货数量超过原单可退数');
     line.refundedQty += part.qty;
+    const amount=part.amount??part.qty*line.price;
+    line.refundedAmount=(line.refundedAmount||0)+amount;
+    check(line.refundedAmount<=(line.paid??line.price*line.qty),'退豆金额超过原商品实扣');
     if (o.kind === 'physical') {
       const p = product(s,part.productId);
       const sk=p.skus.find(k=>sameLine({skuId:k.id,variant:k.variant,productId:p.id},line));
@@ -313,13 +333,15 @@ function settleRefund(s,o,r) {
       p.redeemed = Math.max(0,p.redeemed-part.qty);
     }
   }
-  postLedger(s,o,r.amount,'售后退豆 · ' + (o.items.find(l=>l.productId===r.productId)?.name || o.items[0].name),'refund');
-  s.ledger[0].afterId = r.id;
+  if(r.amount){
+    postLedger(s,o,r.amount,'售后退豆 · ' + (o.items.find(l=>l.productId===r.productId)?.name || o.items[0].name),'refund');
+    s.ledger[0].afterId = r.id;
+  }
   o.refunded += r.amount;
-  if (o.refunded === o.total) o.status = 'refunded';
+  if(o.refunded===o.total&&o.items.every(i=>i.refundedQty===i.qty))o.status='refunded';
   r.status = 'refunded';
-  note(r,'免疫豆已到账');
-  note(o,'售后退豆到账 · ' + r.amount + ' 豆');
+  note(r,r.amount?'免疫豆已到账':'退货完成，该商品实付为 0 豆');
+  note(o,r.amount?'售后退豆到账 · ' + r.amount + ' 豆':'退货完成，无需退豆');
 }
 function handleAfter(s,a) {
   const r = after(s,a.afterId);
@@ -410,7 +432,7 @@ function deliverRecharge(s,a) {
     if (partial) check(text(a.note),'请填写部分退豆核实说明');
     const first = o.items[0];
     const r = openAfter(s,o,{productId:first.productId,variant:first.variant,qty:partial?0:o.items.reduce((n,l)=>n+l.qty,0),
-      items:partial?[]:o.items.map(l=>({productId:l.productId,variant:l.variant,qty:l.qty})),
+      items:partial?[]:o.items.map(l=>({productId:l.productId,skuId:l.skuId,variant:l.variant,qty:l.qty,amount:l.paid??l.qty*l.price})),
       amount,reason:partial ? '部分充值未到账' : '充值失败',note:text(a.note)});
     o.delivery={outcome:a.outcome}; o.status='completed';
     settleRefund(s,o,r);
@@ -717,6 +739,8 @@ function saveGroup(s,a) {
 }
 function dispatch(s,a) {
   switch(a.type) {
+    case 'flash.save':case 'flash.end':case 'coupon.save':case 'coupon.stop':case 'coupon.add':case 'coupon.claim':
+      return marketingAction(s,a,id);
     case 'cart.set':return changeCart(s,a);
     case 'address.save':return saveAddress(s,a);
     case 'order.create':return createOrder(s,a);
@@ -770,10 +794,10 @@ export function transact(current,action) {
   }
   check(action && typeof action === 'object' && typeof action.type === 'string','请求内容无效');
   if(action.type==='pricing.preview')return {state:current,result:applyPricing(structuredClone(current),action)};
-  const mustDedup = action.type === 'order.create' || action.type === 'after.create';
+  const mustDedup = ['order.create','after.create','coupon.claim'].includes(action.type);
   const requestId = text(action.requestId,120);
   if (mustDedup) check(requestId,'缺少提交编号，请重新进入确认页');
-  const key = action.type + ':' + requestId;
+  const key = action.type + ':' + (action.type==='coupon.claim'?current.uid+':':'') + requestId;
   const fingerprint = JSON.stringify(action, (_,value)=>value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))) : value);
   if (requestId && Object.hasOwn(current.requests,key)) {

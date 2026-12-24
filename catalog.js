@@ -1,5 +1,6 @@
-import { assignLabels, mapMaige, migrateDictionary } from './dictionary.js';
-import { migrateFulfillment, updateStockSummary } from './fulfillment.js';
+import { assignLabels, mapMaige, migrateDictionary } from './dictionary.js?v=3.4.0';
+import { migrateFulfillment, updateStockSummary } from './fulfillment.js?v=3.4.0';
+import { initMarketing } from './marketing-seed.js?v=3.4.0';
 const subtypeOf = (id,kind) => id.startsWith('redpacket') ? 'redpacket' : kind === 'card' ? 'video' : kind === 'recharge' ? 'topup' : 'physical';
 const priceRule = () => ({mode:'percent',value:0});
 const classNames = {
@@ -213,11 +214,11 @@ export function instantiateSpu(offer,skus,sort,onSale) {
 }
 const digest=value=>Array.from(value).reduce((sum,c)=>(Math.imul(sum,31)+c.codePointAt(0))>>>0,5381).toString(36);
 
-export function upgradeCatalog(input,pool,{fresh=false}={}) {
-  if(input.schemaVersion===6) return input;
-  if(input.schemaVersion>6) throw new Error('演示存档版本过高，请使用对应版本的商城');
+export function upgradeCatalog(input,pool,{fresh=false,now=Date.now()}={}) {
+  if(input.schemaVersion===7) return input;
+  if(input.schemaVersion>7) throw new Error('演示存档版本过高，请使用对应版本的商城');
   const s=structuredClone(input);
-  if(![3,4,5].includes(s.schemaVersion)){
+  if(![3,4,5,6].includes(s.schemaVersion)){
     if(s.schemaVersion!==2) upgradeLegacy(s,pool);
     for(const p of s.products){
       p.productSource??='channel';
@@ -228,14 +229,15 @@ export function upgradeCatalog(input,pool,{fresh=false}={}) {
     }
     for(const o of s.orders) o.fulfillment??='maige';
   }
-  if(![4,5].includes(s.schemaVersion)){
+  if(![4,5,6].includes(s.schemaVersion)){
     s.auditLog=[];s.held=0;s.channelMode='success';
     migrateDictionary(s);
   }
-  s.schemaVersion=6;
+  s.schemaVersion=7;
   migrateProductCodes(s,pool);
   migrateFulfillment(s);
   updateSummaries(s);
+  initMarketing(s,now);
   if(!fresh) s.version++;
   return s;
 }

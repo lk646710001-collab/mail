@@ -51,7 +51,7 @@ test('旧存档升级保留原始键，历史快照补齐编码，未匹配规�
   const unmatched=state.products.find(p=>p.id==='lamp').skus[0];
   unmatched.id=unmatched.skuId='unknown';
   const next=migrateState(state);
-  assert.equal(next.schemaVersion,6);
+  assert.equal(next.schemaVersion,7);
   assert.equal(migrateState(next),next);
   assert.equal(next.products.find(p=>p.id==='lamp').skus[0].eligible,false);
   const spuIds=new Set(),skuIds=new Set();

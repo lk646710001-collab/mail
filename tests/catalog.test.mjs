@@ -104,7 +104,7 @@ test('旧版存档升级保留历史订单与账户，取消人工豆价覆盖',
   s.schemaVersion=2;
   s.products[0].skus[0].legacyPrice=9;
   const upgraded=migrateState(s);
-  assert.equal(upgraded.schemaVersion,6);
+  assert.equal(upgraded.schemaVersion,7);
   assert.equal(upgraded.balance,s.balance);
   assert.deepEqual(upgraded.orders,s.orders);
   assert.equal(upgraded.products[0].skus[0].legacyPrice,undefined);

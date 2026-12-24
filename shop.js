@@ -1,8 +1,10 @@
-import { connect, act, esc, icon } from './shared.js';
-import { ShopBrowse, buyingSku, canBuy, productImage } from './shop-browse.js';
-import { customerText } from './shop-copy.js';
-import { walletEntries } from './ledger.js';
-import { activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js';
+import { connect, act, esc, icon } from './shared.js?v=3.4.0';
+import { ShopBrowse, buyingSku, canBuy, productImage } from './shop-browse.js?v=3.4.0';
+import { customerText } from './shop-copy.js?v=3.4.0';
+import { walletEntries } from './ledger.js?v=3.4.0';
+import { flashQuote, checkoutQuote, refundEstimate } from './marketing.js?v=3.4.0';
+import { dealPrice, previewTime, updateClocks, flashPage, couponBook, couponCenter, ticketCount, couponChooser } from './shop-marketing.js?v=3.4.0';
+import { activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js?v=3.4.0';
 
 const app = document.querySelector('#shop');
 const e = (value) => esc(String(value ?? ''));
@@ -11,6 +13,7 @@ const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
 const date = (s) =>
   s
     ? new Date(s).toLocaleString('zh-CN', {
+        timeZone: 'Asia/Shanghai',
         month: '2-digit',
         day: '2-digit',
         hour: '2-digit',
@@ -50,6 +53,7 @@ let cardVisible = '',
 let picked = new Set();
 let initializedPicks = false;
 let orderFilter = '全部';
+let ticketTab='可使用';
 let addressContext = '';
 const startKey = 'expert-mall:checkout';
 try {
@@ -131,7 +135,7 @@ function me() {
     .map(([f, i]) => cmd('my-filter', `${ic(i, 21)}${e(f)}`, '', `data-filter="${f}"`))
     .join(
       '',
-    )}</div></section><section class="section">${link('addresses', 'map-pin', '收货地址')}${link('afters?from=me', 'rotate-ccw', '我的售后')}<a href="/mail/index.html" class="list-row"><span class="link-row">${ic('layout-dashboard', 18)}演示工作台</span>${ic('chevron-right', 16)}</a></section>${bar('me')}`;
+    )}</div></section><section class="section">${link('my-coupons','ticket','我的优惠券',ticketCount(state)+' 张可用')}${link('addresses', 'map-pin', '收货地址')}${link('afters?from=me', 'rotate-ccw', '我的售后')}<a href="/mail/index.html" class="list-row"><span class="link-row">${ic('layout-dashboard', 18)}演示工作台</span>${ic('chevron-right', 16)}</a></section>${bar('me')}`;
 }
 function cartProblem(sku, qty) {
   if (!sku?.onSale || sku.channelOnSale === false) return '规格已下架';
@@ -149,8 +153,10 @@ function cartLine(i) {
   const p = byId(i.productId), sku = buyingSku(p,i);
   const attrs = `data-id="${e(p.id)}" data-v="${e(i.variant)}" data-sku="${e(i.skuId || '')}"`;
   const problem = cartProblem(sku, i.qty);
+  const offer=flashQuote(state,p,sku);
   const on = !problem && picked.has(lineKey(i));
   const changes = [];
+  if(offer?.active&&offer.reason&&!problem)changes.push(offer.reason+'，当前为普通价');
   if (sku && sku.variant !== i.variant) changes.push('原规格 ' + i.variant);
   if (sku && sku.price !== i.price) changes.push('原价 ' + money(i.price));
   if (problem) changes.push(problem);
@@ -159,7 +165,8 @@ function cartLine(i) {
     ${cmd('pick', on ? ic('check', 12) : '', `tick ${on ? 'on' : ''}`, `${attrs} aria-label="选择${e(p.name)}" aria-pressed="${on}" ${disabled(!!problem)}`)}
     <img class="thumb" src="${productImage(sku?.image, p.image)}" alt="">
     <div class="grow">${routeButton(`product/${p.id}?sku=${encodeURIComponent(i.skuId || '')}&from=cart`, e(p.name), 'label-name')}
-      <div class="sub">${e(sku?.variant || i.variant)}</div>${price(sku?.price ?? i.price)}
+      <div class="sub">${e(sku?.variant || i.variant)}</div>${sku?dealPrice(sku,offer):price(i.price)}${offer?.active&&!offer.reason?'<span class="sale-label">秒杀</span>':''}
+      ${previewTime(offer)?`<div class="sale-preview">${previewTime(offer)}</div>`:''}
       ${changes.map(change=>`<div class="minor danger-text">${e(change)}</div>`).join('')}</div>
     <div class="cart-tools">${controls}${cmd('remove', '移除', 'tiny-action', attrs)}</div></div>`;
 }
@@ -167,13 +174,14 @@ function cartSection([group,rows], index, groups) {
   const split = groups.some(([key])=>key==='platform') && groups.some(([key])=>key==='physical');
   const label = split && ['platform','physical'].includes(group) ? '配送包裹 '+(index+1) : kinds[group];
   const selected = pickedItems(group);
-  const total = selected.reduce((sum,i) => sum + buyingSku(byId(i.productId),i).price * i.qty, 0);
+  const {total,error}=selected.length?checkoutQuote(state,selected,''):{total:0,error:''};
   const count = selected.reduce((sum,i) => sum + i.qty, 0);
   const icon = group === 'physical' || group === 'platform' ? 'package' : 'ticket';
   return `<section class="section"><h2 class="group-title">${ic(icon, 17)}${label}</h2>
     ${rows.map(cartLine).join('')}
+    ${error?`<p class="notice warning">${e(error)}</p>`:''}
     <div class="row mt"><div><span class="minor">合计</span>${price(total)}</div>
-      ${cmd('checkout-cart', `去结算 (${count})`, 'primary', `data-group="${group}" ${disabled(!count)}`)}</div></section>`;
+      ${cmd('checkout-cart', `去结算 (${count})`, 'primary', `data-group="${group}" ${disabled(!count||!!error)}`)}</div></section>`;
 }
 function cart() {
   const groups = Object.keys(kinds)
@@ -190,6 +198,26 @@ function cart() {
       : groups.map(cartSection).join('')
   }${bar('cart')}`;
 }
+function setOffer(target,choice='auto'){
+  const quote=checkoutQuote(state,target.items,choice);
+  if(quote.error)return quote.error;
+  target.requestId=uid();
+  target.choice=choice;
+  target.promotionKey=quote.key;
+  target.couponId=quote.couponId;
+  target.quotedTotal=quote.total;
+  return '';
+}
+function currentOffer(){
+  const quote=checkoutQuote(state,draft.items,draft.choice);
+  const quotes=draft.items.map(i=>buyingSku(byId(i.productId),i));
+  const invalid=draft.items.some((i,n)=>!!cartProblem(quotes[n],i.qty));
+  const stale=!invalid&&(quote.key!==draft.promotionKey||draft.items.some((i,n)=>{
+    const sku=quotes[n];
+    return sku.price!==i.price||sku.variant!==i.variant||sku.quoteKey!==i.quoteKey;
+  }));
+  return {quote,stale,invalid};
+}
 function beginCheckout(items, fromCart, phone) {
   const products = items.map((i) => byId(i.productId));
   const skus = products.map((p,i)=>buyingSku(p,items[i]));
@@ -197,16 +225,17 @@ function beginCheckout(items, fromCart, phone) {
     return notice('商品库存或上架状态已变化，请调整后重试');
   if (new Set(products.map(cartGroup)).size > 1)
     return notice('不同包裹或交付方式的商品请分开结算');
-  draft = {
-    requestId: uid(),
+  const pending = {
     items: items.map((i,n) => ({productId:products[n].id,skuId:skus[n].id,variant:skus[n].variant,qty:i.qty,price:skus[n].price,quoteKey:skus[n].quoteKey})),
     fromCart,
-
     kind: products[0].kind,
     addressId: state.addresses.find((a) => a.isDefault)?.id || state.addresses[0]?.id || '',
     account: phone?.number || '',
     accountConfirmed: !!phone?.confirmed,
   };
+  const error=setOffer(pending);
+  if(error)return notice(error);
+  draft=pending;
   storeDraft();
   nav('checkout');
 }
@@ -216,25 +245,24 @@ function addressText(a) {
 }
 function orderLine(i) {
   const p = byId(i.productId), sku=buyingSku(p,i);
-  return `<div class="order-line"><img class="thumb" src="${productImage(i.image, sku?.image, p?.image)}" alt=""><div class="grow"><div class="label-name">${e(i.name || p?.name)}</div><p class="sub">${e(i.variant)}</p>${price(i.price)}</div><span class="minor">×${i.qty}</span></div>`;
+  const sale=i.flashDiscount?`<p class="sale-label">秒杀 · ${e(i.flashName)}</p>`:'';
+  const original=i.flashDiscount?`<del class="minor">${money(i.originalPrice)}</del>`:'';
+  const allocation=i.couponDiscount?`<p class="sub">券抵 ${fmt(i.couponDiscount)} 豆 · 实付 ${fmt(i.paid)} 豆</p>`:'';
+  return `<div class="order-line"><img class="thumb" src="${productImage(i.image, sku?.image, p?.image)}" alt=""><div class="grow"><div class="label-name">${e(i.name || p?.name)}</div><p class="sub">${e(i.variant)}</p>${price(i.price)}${original}${sale}${allocation}</div><span class="minor">×${i.qty}</span></div>`;
 }
 const restricted = (a) => /新疆|西藏|香港|澳门|台湾/.test((a?.region || '') + (a?.detail || ''));
 function checkout() {
   if (!draft?.items?.length)
     return `${header('确认兑换')}${empty('shopping-bag', '暂无待结算商品', '先挑选商品再来确认。', routeButton('home', '去逛商城', 'primary'))}`;
-  const total = draft.items.reduce((s, i) => s + i.qty * i.price, 0);
+  const {quote,stale,invalid}=currentOffer();
+  const {total}=quote;
+  const lines=draft.items.map(i=>({...i,...quote.items.find(row=>row.skuId===i.skuId)}));
   const a = state.addresses.find((a) => a.id === draft.addressId);
   const physical = draft.kind === 'physical',
     recharge = draft.kind === 'recharge';
-  const quotes = draft.items.map(i => buyingSku(byId(i.productId), i));
-  const invalid = draft.items.some((i,n) => !!cartProblem(quotes[n],i.qty));
-  const stale = !invalid && draft.items.some((i,n) => {
-    const sku = quotes[n];
-    return sku.price !== i.price || sku.variant !== i.variant || sku.quoteKey !== i.quoteKey;
-  });
-  const updatedTotal = stale && draft.items.reduce((sum,i,n) => sum + quotes[n].price * i.qty, 0);
   const block = invalid
     ? '商品库存或上架状态已变化，请重新选择商品。'
+    : quote.error ? quote.error
     : physical && restricted(a)
       ? '该地址暂不支持包邮，请更换收货地址。'
       : physical && !a
@@ -243,9 +271,19 @@ function checkout() {
           ? `免疫豆不足，还差 ${fmt(total - state.balance)} 豆。`
           : '';
   return `${header('确认兑换', draft.fromCart ? 'cart' : 'home')}<section class="pad"><div class="section-head"><h2>${physical ? '收货信息' : recharge ? '充值账户' : '交付信息'}</h2></div>${physical ? cmd('checkout-address', `<div class="grow">${addressText(a)}</div>${ic('chevron-right', 17)}`, 'list-row') : recharge ? `${field('充值手机号', 'account', draft.account, 'inputmode="tel" maxlength="11" placeholder="请输入 11 位手机号"')}<label class="field checkbox"><input id="confirm-account" type="checkbox" ${draft.accountConfirmed ? 'checked' : ''}>已核对充值号码</label>` : '<p class="sub">兑换成功后，可在本单详情中查看卡密。</p>'}</section>
-  <section class="section"><h2>兑换清单</h2>${draft.items.map(orderLine).join('')}</section><section class="section"><h2>免疫豆明细</h2>${kv('商品合计', money(total))}${physical ? kv('配送费', restricted(a) ? '该地址暂不可兑' : '包邮') : ''}${kv('当前余额', money(state.balance))}${total <= state.balance ? kv('预计兑换后余额', money(state.balance - total)) : ''}</section>
-  <div class="pad">${block && !stale ? `<p class="notice warning">${e(block)}</p>` : ''}${stale ? `<p class="notice warning">规格或报价有变，最新合计 ${money(updatedTotal)}。请更新报价，核对后再确认。</p>` : ''}</div>
-  ${takebar(`<div class="amount"><span>应付</span><b>${money(total)}</b></div>${stale ? cmd('requote', '更新报价', 'primary') : cmd('submit-order', busy ? '提交中…' : '确认兑换', 'primary', disabled(busy || !!block))}`)}`;
+  <section class="section"><h2>兑换清单</h2>${lines.map(orderLine).join('')}</section>
+  <section class="section"><h2>免疫豆明细</h2>
+    ${kv('商品原价',money(quote.originalTotal))}
+    ${quote.flashDiscount?kv('秒杀优惠','−'+money(quote.flashDiscount)):''}
+    ${couponChooser(quote,draft.choice,stale||invalid)}
+    ${quote.couponDiscount?kv('优惠券抵扣','−'+money(quote.couponDiscount)):''}
+    ${physical?kv('配送费',restricted(a)?'该地址暂不可兑':'包邮'):''}
+    ${kv('当前余额',money(state.balance))}
+    ${total<=state.balance?kv('预计兑换后余额',money(state.balance-total)):''}
+    ${quote.flashDiscount||quote.couponDiscount?'<p class="sub mt">兑换成功后，即使退款也不返还秒杀资格或优惠券。</p>':''}
+  </section>
+  <div class="pad">${block && !stale ? `<p class="notice warning">${e(block)}</p>` : ''}${stale ? `<p class="notice warning">规格或优惠有变，请更新报价并重新确认。</p>` : ''}</div>
+  ${takebar(`<div class="amount"><span>${stale?'上次报价':'应付'}</span><b>${money(stale?draft.quotedTotal??total:total)}</b></div>${stale ? cmd('requote', '更新报价', 'primary') : cmd('submit-order', busy ? '提交中…' : '确认兑换', 'primary', disabled(busy || !!block))}`)}`;
 }
 function addresses(editId = null) {
   if (editId !== null) {
@@ -269,7 +307,8 @@ function available(o, i) {
     );
   return Math.max(0, i.qty - (i.refundedQty || 0) - hold);
 }
-const afterLabel=r=>r.refundIssue?'退款核对中':afterStatus[r.status];
+const refundValue=amount=>amount===0?'本次无需退豆':money(amount);
+const afterLabel=r=>r.refundIssue?'退款核对中':r.status==='refunded'&&r.amount===0?'退货完成':afterStatus[r.status];
 let showExamples=true;
 
 const released=o=>['failed','cancelled'].includes(o.status);
@@ -348,7 +387,7 @@ function orderDetail(id) {
   const getName = value => value==='redpacket'?'红包券码':value==='video'?'会员兑换码':'卡密';
   const codeName = getName(o.subtype);
   const rights = o.delivery?.entitlements || (o.delivery?.codes || [o.delivery?.code]).filter(Boolean).map(code=>({code,expiresAt:o.delivery.expiresAt,rulesText:o.items[0]?.rulesText,name:o.items[0]?.name}));
-  return `${header(o.isSample?'订单详情 · 示例':'订单详情', 'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.isSample ? '只读示例，不影响免疫豆余额' : o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
+  return `${header(o.isSample?'订单详情 · 示例':'订单详情', afterOrigin()==='my-coupons'?'my-coupons':'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.isSample ? '只读示例，不影响免疫豆余额' : o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
   ${receiptNotice(o,afters)}
   ${o.shipment?`<section class="section"><div class="section-head"><h2>物流信息</h2>${routeButton('tracking/'+id+'?from=order','查看物流 '+ic('chevron-right',14),'tiny-action')}</div><p class="sub">${e(customerText(o.shipment.events.at(-1)?.title))}</p>${kv('承运商',e(o.shipment.carrier))}${kv('运单号',e(o.shipment.tracking))}</section>`:''}
   ${o.address ? `<section class="section"><h2>收货信息</h2><div class="mt">${addressText(o.address)}</div></section>` : ''}
@@ -356,6 +395,13 @@ function orderDetail(id) {
   ${o.kind === 'recharge' ? `<section class="section"><h2>直充信息</h2>${kv('充值账号', e(mask(o.account)))}${kv('到账状态', e(deliveryStatus))}</section>` : ''}
   <section class="section"><h2>兑换商品</h2>${o.items.map((i, n) => `${orderLine(i)}${o.kind === 'physical' && available(o, i) > 0 && (o.status !== 'pending_ship' || n === 0) ? `<div class="actions">${routeButton(`apply/${id}/${n}`, o.status === 'pending_ship' ? '申请整单退款' : '申请退货', 'line-button')}</div>` : ''}`).join('')}</section>
   ${afters.length ? `<section class="section"><h2>售后服务</h2>${afters.map((a) => link(`after/${a.id}?from=order`, 'rotate-ccw', afterLabel(a), money(a.amount))).join('')}</section>` : ''}
+  ${o.flashDiscount||o.couponDiscount?`<section class="section"><h2>订单优惠</h2>
+    ${kv('商品原价',money(o.originalTotal))}
+    ${o.flashDiscount?kv('秒杀优惠','−'+money(o.flashDiscount)):''}
+    ${o.couponDiscount?kv('优惠券',e(o.couponName))+kv('券号',e(o.couponId))+kv('优惠券抵扣','−'+money(o.couponDiscount)):''}
+    ${kv('优惠后合计',money(o.total))}
+    ${!released(o)?'<p class="sub mt">兑换成功后，退款不返还秒杀资格或优惠券。</p>':''}
+  </section>`:''}
   <section class="section"><h2>订单信息</h2>${kv('订单编号', e(o.id))}${kv('兑换时间', e(date(o.createdAt)))}${kv(o.status==='confirming'?'暂扣免疫豆':released(o)?'已释放免疫豆':'实付免疫豆', money(o.total))}${kv('已退免疫豆', money(o.refunded))}</section><section class="section"><h2>订单进度</h2>${historyTimeline(o.timeline)}</section>
   ${orderAction(o,true)}`;
 }
@@ -367,7 +413,7 @@ function applyAfter(id, idx) {
     max = available(o, i);
   if (!max)
     return `${header('申请售后', `order/${id}`)}${empty('package', '暂没有可退数量', '可返回订单查看已有售后。', routeButton(`order/${id}`, '查看订单', 'soft'))}`;
-  return `${header(whole ? '申请整单退款' : '申请退货', `order/${id}`)}<form id="after-apply" class="pad" data-id="${e(id)}" data-idx="${e(idx)}">${(whole ? o.items : [i]).map(orderLine).join('')}<p class="notice">${whole ? '商品尚未发货，本次将申请该订单全部商品退款。' : '审核通过后请查看退回地址并填写寄回单号。'}</p>${whole ? '' : `<label class="field">退货数量<input id="return-qty" type="number" name="qty" min="1" max="${max}" value="1" required step="1"></label>`}<label class="field">申请原因<select name="reason" required><option value="">请选择原因</option>${['不再需要', '商品与描述不符', '收到的商品存在瑕疵', '收到的商品有破损', '其他原因'].map((v) => `<option>${v}</option>`).join('')}</select></label>${kv('预计退回', `<b id="refund-estimate">${money(whole ? o.total - o.refunded : i.price)}</b>`)}<button class="primary wide mt" type="submit">提交售后申请</button></form>`;
+  return `${header(whole ? '申请整单退款' : '申请退货', `order/${id}`)}<form id="after-apply" class="pad" data-id="${e(id)}" data-idx="${e(idx)}">${(whole ? o.items : [i]).map(orderLine).join('')}<p class="notice">${whole ? '商品尚未发货，本次将申请该订单全部商品退款。' : '审核通过后请查看退回地址并填写寄回单号。'}</p>${whole ? '' : `<label class="field">退货数量<input id="return-qty" type="number" name="qty" min="1" max="${max}" value="1" required step="1"></label>`}<label class="field">申请原因<select name="reason" required><option value="">请选择原因</option>${['不再需要', '商品与描述不符', '收到的商品存在瑕疵', '收到的商品有破损', '其他原因'].map((v) => `<option>${v}</option>`).join('')}</select></label>${kv('预计退回', `<b id="refund-estimate">${refundValue(whole ? o.total - o.refunded : refundEstimate(state,o,i,1))}</b>`)}${o.flashDiscount||o.couponDiscount?'<p class="sub">按实际支付金额退款，秒杀资格和优惠券不返还。</p>':''}<button class="primary wide mt" type="submit">提交售后申请</button></form>`;
 }
 function afterList() {
   return `${header('我的售后', afterOrigin() === 'me' ? 'me' : 'orders')}<div class="panels">${
@@ -395,7 +441,7 @@ function afterDetail(id) {
   if (!a) return missing();
   const origin = afterOrigin();
   const parent = origin === 'order' ? `order/${a.orderId}` : origin === 'me' ? 'afters?from=me' : 'afters';
-  return `${header('售后详情', parent)}<div class="heading-status">${ic('rotate-ccw', 27)}<div><h2>${e(afterLabel(a))}</h2><p>${a.status==='closed'?e(a.closeReason):a.status === 'refunded' ? '免疫豆已退回账户' : a.requiresReturn ? '实物退货退款' : '订单退款'}</p></div></div>
+  return `${header('售后详情', parent)}<div class="heading-status">${ic('rotate-ccw', 27)}<div><h2>${e(afterLabel(a))}</h2><p>${a.status==='closed'?e(a.closeReason):a.status === 'refunded' ? (a.amount===0?'退货已完成，本次无需退豆':'免疫豆已退回账户') : a.requiresReturn ? (a.amount===0?'实物退货，本次无需退豆':'实物退货退款') : '订单退款'}</p></div></div>
   <section class="section"><h2>申请信息</h2>${kv('售后编号', e(a.id))}${kv('原订单', routeButton(`order/${a.orderId}`, e(a.orderId) + ' ' + ic('chevron-right', 14), 'tiny-action'))}${kv('申请原因', e(a.reason))}${kv('申请数量', String(a.qty))}${kv('申请金额', money(a.amount))}${a.status!=='closed' && a.note ? kv('处理说明', e(customerText(a.note))) : ''}${a.tracking ? kv('寄回物流', e(a.carrier) + ' ' + e(a.tracking)) : ''}</section>
   ${a.status === 'awaiting_return' ? `<section class="section"><h2>退货寄回</h2><p class="notice">${e(customerText(a.returnAddress || '演示收件点：上海市浦东新区云桥路 18 号，商城售后组。请使用演示单号，无需实际寄件。'))}</p><form id="return-send" data-id="${e(id)}"><label class="field">快递公司<select name="carrier" required><option>顺丰速运</option><option>中通快递</option><option>圆通速递</option><option>京东物流</option><option>其他快递</option></select></label>${field('快递单号', 'tracking', '', 'placeholder="输入寄回单号" maxlength="40"')}<button class="primary wide">提交寄回物流</button></form></section>` : ''}
   <section class="section"><h2>售后进度</h2>${historyTimeline(a.timeline)}${['requested', 'awaiting_return'].includes(a.status) ? cmd('after-cancel', '撤销申请', 'line-button', `data-id="${e(a.id)}"`) : ''}</section>`;
@@ -431,6 +477,9 @@ function render() {
   const [view, id, n] = route();
   const views = {
     home:()=>browse.home(),
+    flash:()=>header('限时秒杀')+flashPage(state),
+    coupons:()=>header('领券中心',afterOrigin()||'home')+couponCenter(state),
+    'my-coupons':()=>header('我的优惠券',afterOrigin()==='coupons'?'coupons':'me')+couponBook(state,ticketTab),
     search:()=>browse.search(),
     categories:()=>browse.categoryPage(),
     group:()=>browse.groupPage(id),
@@ -482,6 +531,7 @@ function update(next) {
 }
 let previousRoute = route().join('/');
 const scrollPositions = new Map();
+window.setInterval(updateClocks,1000);
 window.addEventListener('hashchange', () => {
   scrollPositions.set(previousRoute, window.scrollY);
   const [v] = route();
@@ -576,9 +626,31 @@ app.addEventListener('click', async (ev) => {
     } else nav(`address/${id}`);
     return;
   }
+  if(action==='ticket-tab'){
+    ticketTab=id;
+    render();
+    return;
+  }
+  if(action==='claim'){
+    await guarded(async()=>{
+      await act('coupon.claim',{batchId:id,requestId:uid()});
+      notice('领取成功，已放入我的优惠券');
+    });
+    return;
+  }
+  if(action==='choose-coupon'&&draft){
+    const {invalid,stale}=currentOffer();
+    if(invalid||stale){render();return notice('报价有变，请重新确认');}
+    const error=setOffer(draft,id);
+    if(error)return notice(error);
+    storeDraft();
+    render();
+    return;
+  }
   if (action === 'requote') {
     for(const i of draft.items){const s=buyingSku(byId(i.productId),i);if(!s || !canBuy(s))return notice('该规格暂不可兑'); Object.assign(i,{skuId:s.id,variant:s.variant,price:s.price,quoteKey:s.quoteKey});}
-    draft.requestId = uid();
+    const error=setOffer(draft,draft.choice===''?'':'auto');
+    if(error)return notice(error);
     storeDraft();
     render();
     notice('报价已更新，请确认');
@@ -644,6 +716,19 @@ app.addEventListener('click', async (ev) => {
       if (action === 'remove') picked.delete(el.dataset.sku || JSON.stringify([id,v]));
     } else if (action === 'submit-order') {
       if (!draft) return;
+      const {stale,invalid,quote}=currentOffer();
+      if(stale||invalid||quote.error){
+        render();
+        return notice(quote.error||'活动、库存或报价有变，请重新确认');
+      }
+      const regular=quote.items.filter(item=>{
+        const p=byId(item.productId),offer=flashQuote(state,p,buyingSku(p,item));
+        return offer?.active&&offer.reason;
+      });
+      if(regular.length){
+        const names=regular.map(i=>byId(i.productId).name+'（'+buyingSku(byId(i.productId),i).variant+'）').join('、');
+        if(!(await ask('按普通价兑换？',names+' 暂不享受秒杀优惠。本单实付 '+money(quote.total)+'。','确认兑换')))return;
+      }
       if (
         draft.kind === 'recharge' &&
         (!/^1\d{10}$/.test(draft.account) || !draft.accountConfirmed)
@@ -656,6 +741,8 @@ app.addEventListener('click', async (ev) => {
       try {
         const created = await act('order.create', {
           requestId: draft.requestId,
+          couponId: draft.couponId,
+          promotionKey: draft.promotionKey,
           items: draft.items,
           addressId: draft.addressId,
           account: draft.account,
@@ -705,8 +792,8 @@ app.addEventListener('input', (ev) => {
     const line = byOrder(id)?.items[Number(n)];
     const el = document.querySelector('#refund-estimate');
     if (line && el)
-      el.textContent = money(
-        Math.max(0, Math.min(available(byOrder(id), line), Number(input.value) || 0)) * line.price,
+      el.textContent = !input.validity.valid?'请检查退货数量':refundValue(
+        refundEstimate(state,byOrder(id),line,Math.max(0,Math.min(available(byOrder(id),line),Number(input.value)||0))),
       );
   }
 });

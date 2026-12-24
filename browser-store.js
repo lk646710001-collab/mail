@@ -1,18 +1,18 @@
-import { publicState, transact, migrateState } from './domain.js';
-import { createSeed } from './seed.js';
-import { nextChannelEvent } from './fulfillment.js';
+import { publicState, transact, migrateState } from './domain.js?v=3.4.0';
+import { createSeed } from './seed.js?v=3.4.0';
+import { nextChannelEvent } from './fulfillment.js?v=3.4.0';
 
 const databaseName = 'expert-mall-demo:' + new URL('.', import.meta.url).pathname;
 const storeName = 'demo';
 const stateKey = 'state';
 const changeKey = databaseName + ':changed';
 const listeners = new Set();
-let connection, latest, channel, channelTimer, watching = false;
+let connection, latest, channel, channelTimer, marketingTimer, nextBoundary, watching = false;
 
 function database() {
   if (connection) return connection;
   connection = new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 6);
+    const request = indexedDB.open(databaseName, 7);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) {
         request.result.createObjectStore(storeName).add(createSeed(), stateKey);
@@ -63,10 +63,27 @@ async function access(action) {
 }
 
 function deliver(state) {
-  if (latest && latest.version >= state.version) return;
+  if (latest && (latest.version>state.version||latest.version===state.version&&Date.now()<nextBoundary)) return;
   latest = publicState(state);
   scheduleChannel();
+  scheduleMarketing();
   for (const listener of listeners) listener(latest);
+}
+
+// Scheduled price and validity changes do not mutate the persisted state.
+function scheduleMarketing(){
+  clearTimeout(marketingTimer);
+  const now=Date.now();
+  const dates=[...latest.flashes.filter(f=>f.published&&!f.endedAt).flatMap(f=>[f.start,f.end]),
+    ...latest.batches.filter(b=>b.published).flatMap(b=>[b.claimStart,b.claimEnd,b.useStart,b.useEnd])];
+  nextBoundary=dates.reduce((min,date)=>{
+    const instant=Date.parse(date);
+    return instant>now?Math.min(min,instant):min;
+  },Infinity);
+  if(Number.isFinite(nextBoundary))marketingTimer=setTimeout(()=>{
+    if(Date.now()<nextBoundary)return scheduleMarketing();
+    refresh().catch(()=>{marketingTimer=setTimeout(()=>refresh().catch(()=>{}),2000);});
+  },Math.min(2147483647,nextBoundary-now+20));
 }
 
 // Each tab can wake the demo feed. Recheck the due event inside the write transaction.

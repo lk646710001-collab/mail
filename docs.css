@@ -8,6 +8,9 @@
 .map-pair>div{padding:10px 6px;border-top:2px solid #8fb8a3;background:#f3f8f5}
 @media(max-width:850px){.system-map .map-pair{grid-template-columns:1fr;gap:6px}}
 .reader article h3[id]{scroll-margin-top:16px}
+.reader article #docmeta a,.reader #chapters a{color:#087749;text-decoration:underline;text-decoration-color:#91c5ac;text-underline-offset:3px}
+.reader article #docmeta a:hover,.reader #chapters a:hover{text-decoration-color:currentColor}
+@media(min-width:651px){#s14-1 + p + .table-scroll th:first-child{min-width:6.5em}}
 @media(max-width:650px){
   .reader table.state-transitions{min-width:0;display:block}
   .state-transitions thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}

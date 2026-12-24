@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
   <title>商城工作台 · 听听专家说</title>
-  <link rel="stylesheet" href="/mail/workspace.css">
+  <link rel="stylesheet" href="/mail/workspace.css?v=3.4.0">
 </head>
 <body>
   <header class="site-header"><div class="header-inner">
@@ -16,20 +16,24 @@
     <div class="environment"><i></i><span id="environment-label">本地演示</span></div><span class="account-mark" title="演示运营账号">运</span>
   </div></header>
   <main class="workspace">
-    <div class="page-heading"><div><h1>商城工作台</h1><p>听听专家说免疫豆商城</p></div><time id="today"></time></div>
+    <div class="page-heading"><div><h1>商城工作台</h1><p>听听专家说免疫豆商城 · v3.4</p></div><time id="today"></time></div>
     <section aria-label="商城概况" class="metrics" id="metrics"></section>
     <section class="lane"><div class="section-heading"><h2>应用入口</h2><button class="phone-access" id="mobile-access"><span data-icon="smartphone"></span>手机访问</button></div>
       <div class="app-grid">
         <a class="launch launch-shop" href="/mail/shop.html">
-          <div class="launch-copy"><span class="launch-type"><span data-icon="smartphone"></span>用户端 H5</span><h3>移动端商城</h3><p>免疫豆兑换、订单与售后</p><span class="launch-button">进入商城 <span data-icon="arrow-right"></span></span></div>
+          <div class="launch-copy"><span class="launch-type"><span data-icon="smartphone"></span>用户端 H5</span><h3>移动端商城</h3><p>限时秒杀、领券与兑换</p><span class="launch-button">进入商城 <span data-icon="arrow-right"></span></span></div>
           <div class="phone-preview" aria-hidden="true"><div class="speaker"></div><strong>免疫豆商城</strong><div class="mini-poster"><img src="/mail/assets/merch.webp" alt=""></div><div class="phone-images"><img src="/mail/assets/flask.webp" alt=""><img src="/mail/assets/headphones.webp" alt=""></div></div>
         </a>
         <a class="launch launch-admin" href="/mail/admin.html">
-          <div class="launch-copy"><span class="launch-type"><span data-icon="monitor"></span>Web 管理端</span><h3>运营管理后台</h3><p>商品管理、履约与退豆审核</p><span class="launch-button">进入后台 <span data-icon="arrow-right"></span></span></div>
+          <div class="launch-copy"><span class="launch-type"><span data-icon="monitor"></span>Web 管理端</span><h3>运营管理后台</h3><p>商品、活动、履约与退豆</p><span class="launch-button">进入后台 <span data-icon="arrow-right"></span></span></div>
           <div class="desktop-preview" aria-hidden="true"><div class="preview-chrome"><i></i><i></i><i></i></div><div class="preview-body"><div class="mini-side"><b></b><i></i><i></i><i></i><i></i></div><div class="mini-main"><strong>运营概览</strong><div class="mini-metrics"><i></i><i></i><i></i></div><div class="mini-graph"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div class="mini-rule"></div><div class="mini-rule"></div></div></div></div>
         </a>
       </div>
     </section>
+    <nav class="campaign-links" aria-label="活动营销">
+      <div><strong>移动端</strong><a href="/mail/shop.html#flash">限时秒杀</a><a href="/mail/shop.html#coupons">领券中心</a><a href="/mail/shop.html#my-coupons">我的优惠券</a></div>
+      <div><strong>运营端</strong><a href="/mail/admin.html#flash">秒杀活动</a><a href="/mail/admin.html#coupons">优惠券管理</a></div>
+    </nav>
     <div class="lower-grid">
       <section class="activity-column"><div class="section-heading"><h2>最近动态</h2><div class="filters" aria-label="动态筛选"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="orders" aria-pressed="false">订单</button><button data-filter="aftersales" aria-pressed="false">售后</button></div></div>
         <div class="feed" id="feed" aria-live="polite">正在同步…</div>
@@ -48,6 +52,6 @@
     <div id="network-info" aria-live="polite"></div>
     <a id="open-shop" href="/mail/shop.html">在本机打开 H5 商城 →</a>
   </dialog>
-  <script type="module" src="/mail/workspace.js"></script>
+  <script type="module" src="/mail/workspace.js?v=3.4.0"></script>
 </body>
 </html>

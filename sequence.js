@@ -1,4 +1,4 @@
-import {esc} from './ui.js';
+import {esc} from './ui.js?v=3.4.0';
 
 // Render the participant, message and alt fragments used by the documented
 // Mermaid sequence diagrams without loading an external diagram service.

@@ -1,5 +1,5 @@
-import {buildOffers,upgradeCatalog,updateSummaries,productCodes} from './catalog.js';
-import {demoUid} from './fulfillment.js';
+import {buildOffers,upgradeCatalog,updateSummaries,productCodes} from './catalog.js?v=3.4.0';
+import {demoUid} from './fulfillment.js?v=3.4.0';
 
 const catalog = [
   ['flask', '轻量随行保温杯', '500 mL · 双层真空锁温', '居家生活', 'physical', 1280, 136, 326, ['鼠尾草绿 · 500 mL', '云雾白 · 500 mL'], '轻盈的不锈钢杯身搭配旋拧密封杯盖，适合通勤、阅读和短途出行。'],
@@ -110,8 +110,13 @@ export function orderExamples({demoStartedAt, uid}) {
     if (refunded) timeline.push(step(20,'已提交整单退款申请'), step(45,'退款成功，免疫豆已退回'));
     if (status==='failed') timeline.push(step(2,'兑换失败，已释放暂扣的免疫豆'));
     if (status==='cancelled') timeline.push(step(1,'用户申请取消兑换'),step(2,'订单已取消，已释放暂扣的免疫豆和库存'));
+    const marketing=status==='completed'?{couponId:'TK-SAMPLE-01',couponName:'全场满减券',couponDiscount:200}:
+      status==='confirming'?{flashDiscount:400}:{};
+    const paid=total-(marketing.flashDiscount||0)-(marketing.couponDiscount||0);
+    Object.assign(item,{paid,originalPrice:total,price:total-(marketing.flashDiscount||0),couponDiscount:marketing.couponDiscount||0});
+    if(marketing.flashDiscount)Object.assign(item,{flashId:'FS-SAMPLE',flashName:'随行保温杯限时抢兑',flashDiscount:400});
     return {isSample:true, id:'EX-SAMPLE-'+serial, channelId:channel && payment==='paid'?'MG-SAMPLE-'+serial:null,
-      source:'native', fulfillment, uid, status, kind, subtype, payment, stockStatus:payment==='paid'?'deducted':payment, items:[item], total,
+      source:'native', fulfillment, uid, status, kind, subtype, payment, stockStatus:payment==='paid'?'deducted':payment, items:[item], originalTotal:total,total:paid,...marketing,
       refunded:refunded?total:0, createdAt, updatedAt:timeline.at(-1).time, shipment, delivery:null, timeline,
       account:kind==='recharge'?'13800000018':'',
       address:kind==='physical'?{name:'林晓',phone:'13800000018',region:'上海市 浦东新区',detail:'锦绣路 88 号 2 栋 801 室'}:null};
@@ -119,7 +124,7 @@ export function orderExamples({demoStartedAt, uid}) {
 }
 
 export function createSeed(now = Date.now()) {
-  const s=upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true});
+  const s=upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true,now});
   s.demoStartedAt=now;
   const image='/mail/assets/mug.webp',name='专家说纪念杯',variant='奶油白 · 350 mL';
   const p={id:'SP-DEMO-MUG',productSource:'platform',source:'平台自营',brand:'专家说',

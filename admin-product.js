@@ -1,5 +1,5 @@
-import { esc, icon } from './shared.js';
-import { skuQuote } from './catalog.js';
+import { esc, icon } from './shared.js?v=3.4.0';
+import { skuQuote } from './catalog.js?v=3.4.0';
 
 const money=n=>'¥'+n.toFixed(2);
 const options=(items,current)=>items.map(([key,name])=>

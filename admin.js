@@ -1,11 +1,13 @@
-import { connect, act, esc, icon } from './shared.js';
-import { createCatalogAdmin } from './admin-catalog.js';
-import { ledgerSummary } from './ledger.js';
-import { activeAfter, receiptDueAt } from './fulfillment.js';
+import { connect, act, esc, icon } from './shared.js?v=3.4.0';
+import { createCatalogAdmin } from './admin-catalog.js?v=3.4.0';
+import { createMarketingAdmin } from './admin-marketing.js?v=3.4.0';
+import { ledgerSummary } from './ledger.js?v=3.4.0';
+import { activeAfter, receiptDueAt } from './fulfillment.js?v=3.4.0';
 
 const $ = selector => document.querySelector(selector);
 const fmt = value => Number(value || 0).toLocaleString('zh-CN');
 const date = (value, short=false) => value ? new Date(value).toLocaleString('zh-CN', {
+  timeZone:'Asia/Shanghai',
   ...(short ? {} : {year:'numeric'}), month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false
 }).replaceAll('/','-') : '—';
 const text = value => esc(String(value ?? ''));
@@ -13,6 +15,7 @@ const labels = {
   confirming:['暂扣待核实','amber'],failed:['拒单已释放','red'],refund_issue:['退款待核对','red'],
   pending_ship:['待发货','amber'], shipped:['待收货','blue'],completed:['已完成','green'],
   refunded:['已退豆','gray'], processing:['待交付','amber'],requested:['待审核','amber'],
+  returnDone:['退货完成','gray'],returnCheck:['待验收','amber'],
   awaiting_return:['待用户寄回','blue'],returned:['待签收退豆','amber'],approved:['待退豆','amber'],
   rejected:['已驳回','red'],cancelled:['已取消','gray'],withdrawn:['已撤销','gray'],closed:['已关闭','gray'],physical:['实物商品','gray'],
   card:['卡券','violet'],recharge:['账号直充','blue']
@@ -20,24 +23,31 @@ const labels = {
 const groups = [
   ['overview','运营概览','layout-dashboard'], ['products','商品管理','package'],
   ['groups','首页分组','grid-2x2'], ['orders','兑换订单','shopping-bag'], ['aftersales','售后管理','rotate-ccw'],
+  ['flash','秒杀活动','clock'], ['coupons','优惠券管理','ticket'],
   ['ledger','免疫豆明细','coins'], ['settings','定价设置','settings'],
   ['dictionary','基础数据字典','database'], ['logs','操作日志','history']
 ];
 let state, view, focus, channelPicker=false, period=7, busy=false, toastTimer, forceFocus=false;
-const newFilters = (status='') => ({q:'',uid:'',status,source:'',fulfillment:'',category:'',from:'',to:''});
+const newFilters = (status='') => ({q:'',uid:'',status,source:'',fulfillment:'',category:'',promo:'',from:'',to:''});
 let filters = newFilters();
 let showExamples=true;
+let ticketScope='';
 const catalogAdmin=createCatalogAdmin({state:()=>state,act,notify,refresh:paintMain});
+const marketing=createMarketingAdmin({state:()=>state,act,notify,refresh:paintMain,toolbar,head});
 function readRoute(){
   const [raw='overview', params=''] = location.hash.slice(1).split('?');
   const page = groups.some(([id])=>id===raw) ? raw : 'overview';
   const query = new URLSearchParams(params);
+  const nextScope=page==='coupons'?query.get('records')||'':'';
+  if(ticketScope!==nextScope)filters=newFilters();
+  ticketScope=nextScope;
   const nextPicker=page==='products' && query.get('channel')==='maige';
   if (view !== page || channelPicker!==nextPicker || (query.has('status') && query.get('status')!==filters.status)) filters = newFilters(query.get('status')||'');
   channelPicker=nextPicker;
   view = page;
   focus = query.get('focus');
   catalogAdmin.onRoute();
+  marketing.onRoute();
   document.body.classList.remove('nav-open');
   paint();
 }
@@ -50,9 +60,14 @@ const afterLink = id=> link('aftersales','focus='+encodeURIComponent(id));
 const sum = (rows,get)=>rows.reduce((v,r)=>v+Number(get(r)||0),0);
 const byLatest = list=>[...list].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
 const charged = o => !['confirming','failed','cancelled'].includes(o.status);
+function afterBadge(a){
+  if(a.refundIssue)return badge('refund_issue');
+  if(a.amount===0&&a.status==='refunded')return badge('returnDone');
+  if(a.amount===0&&['returned','approved'].includes(a.status))return badge('returnCheck');
+  return badge(a.status==='cancelled'?'withdrawn':a.status);
+}
 function localDay(value){
-  const d=new Date(value);
-  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+  return new Date(new Date(value).getTime()+8*3600000).toISOString().slice(0,10);
 }
 function matchesDate(row){
   const day=localDay(row.createdAt);
@@ -66,6 +81,9 @@ const channels=[['','全部'],['platform','自营'],['maige','迈戈']];
 const channelNumber=o=>o.channelId||(isPlatform(o)?'—':o.status==='confirming'?'待核实':!charged(o)?'未生成':'未记录');
 const matchesFulfillment = order => !filters.fulfillment || (order && (order.fulfillment||'maige')===filters.fulfillment);
 const itemKeywords = item => [item.name,item.variant,item.skuId,item.platformSpuId,item.platformSkuId,item.channelSpuId,item.channelSkuId];
+const promoType = o=>o.flashDiscount?'flash':o.couponDiscount?'coupon':'plain';
+const promoFields = o=>[...new Set(o.items.flatMap(i=>[i.flashName,i.flashId]).filter(Boolean)),o.couponName,o.couponId].filter(Boolean);
+const promoLabel = o=>promoType(o)==='flash'?'秒杀':promoType(o)==='coupon'?'用券':'';
 const requestedLines = a => a.items?.length?a.items:[a];
 const originalItem = (order,line) => order?.items.find(item=>line.skuId && item.skuId
   ? item.skuId===line.skuId : item.productId===line.productId && item.variant===line.variant);
@@ -76,7 +94,7 @@ function notify(message){
 }
 function nav(){
   return `<a href="/mail/index.html" class="brand"><span>${icon('audio-lines',26)}</span><div><b>听听专家说</b><small>商城运营后台</small></div></a>
-  <nav>${groups.map(([id,name,glyph],i)=>`${i===0?'<p>运营中心</p>':i===5?'<p>财务与配置</p>':''}<a href="#${id}" class="${view===id?'current':''}" ${view===id?'aria-current="page"':''}>${icon(glyph,18)}<span>${name}</span>${id==='aftersales'&&state.aftersales.filter(openAfter).length?`<small>${state.aftersales.filter(openAfter).length}</small>`:''}</a>`).join('')}</nav>
+  <nav>${groups.map(([id,name,glyph])=>`${id==='overview'?'<p>运营中心</p>':id==='flash'?'<p>活动管理</p>':id==='ledger'?'<p>财务与配置</p>':''}<a href="#${id}" class="${view===id?'current':''}" ${view===id?'aria-current="page"':''}>${icon(glyph,18)}<span>${name}</span>${id==='aftersales'&&state.aftersales.filter(openAfter).length?`<small>${state.aftersales.filter(openAfter).length}</small>`:''}</a>`).join('')}</nav>
   <div class="sidefoot"><a href="/mail/index.html">${icon('arrow-up-right',17)} 返回工作台</a><a href="/mail/shop.html">${icon('store',17)} 打开 H5 商城</a></div>`;
 }
 function head(title,caption,action=''){
@@ -99,8 +117,8 @@ function trend(){
     counts.set(day,(counts.get(day)||0)+1);
   }
   const data=Array.from({length:period},(_,i)=>{
-    const d=new Date(); d.setDate(d.getDate()-period+1+i);
-    return {label:(d.getMonth()+1)+'/'+d.getDate(),count:counts.get(localDay(d))||0};
+    const day=localDay(Date.now()-(period-1-i)*86400000);
+    return {label:day.slice(5).split('-').map(Number).join('/'),count:counts.get(day)||0};
   });
   const max=Math.max(2,...data.map(d=>d.count)), mid=Math.ceil(max/2);
   return `<section class="panel trend"><div class="panel-head"><h2>兑换趋势</h2><div class="segments">${[7,14].map(n=>btn('近'+n+'天','period',n,period===n?'active':'')).join('')}</div></div>
@@ -133,7 +151,7 @@ function ordersTable(orders,compact=false){
     ...(!compact?[`<span class="order-id">${text(channelNumber(o))}</span><small class="sub">${fulfillmentName(o)}</small>`,
       `${text(o.uid)}<small class="sub">${o.source==='legacy'?'历史 H5':'专家说 H5'}</small>`]:[]),
     productVisual(o.items[0],o.items.length>1?'共 '+o.items.length+' 款商品':o.items[0].variant),
-    charged(o)?`<b class="num">${fmt(o.total)}</b>`:`<b>0</b><small class="sub">${o.status==='confirming'?'暂扣':'已释放'} ${fmt(o.total)} 豆</small>`,badge(o.status),
+    charged(o)?`<b class="num">${fmt(o.total)}</b>${promoLabel(o)?`<small class="sub discount">${promoLabel(o)}省 ${fmt(o.flashDiscount||o.couponDiscount)} 豆</small>`:''}`:`<b>0</b><small class="sub">${o.status==='confirming'?'暂扣':'已释放'} ${fmt(o.total)} 豆</small>`,badge(o.status),
     `<a class="link" href="${orderLink(o.id)}">${o.isSample?'查看示例':o.status==='confirming'?'查询原单':o.status==='pending_ship'&&isPlatform(o)?'处理发货':o.shipment?'查看物流':['pending_ship','processing'].includes(o.status)?'查看履约':'查看详情'}</a>`]));
 }
 function overview(){
@@ -167,10 +185,12 @@ function channelPanel(label,candidates,getOrder,tools,render,allowExport=false){
 }
 function filteredOrders(orders=state.orders){
   return byLatest(orders).filter(o=>matchesDate(o)&&(!filters.status||o.status===filters.status)&&(!filters.source||o.source===filters.source)
-    &&matches([o.id,o.channelId,o.uid,o.shipment?.tracking,...o.items.flatMap(itemKeywords)]));
+    &&(!filters.promo||(filters.promo==='any'?promoType(o)!=='plain':promoType(o)===filters.promo))
+    &&matches([o.id,o.channelId,o.uid,o.shipment?.tracking,...o.items.flatMap(itemKeywords),...promoFields(o)]));
 }
 function ordersView(){
-  const tools=toolbar('平台或渠道单号、UID、商品、快递单号',[
+  const tools=toolbar('单号、UID、商品、活动名称或券编号',[
+    ['promo',[['','全部营销类型'],['any','参与活动'],['flash','秒杀订单'],['coupon','用券订单'],['plain','未参与活动']]],
     ['status',labelOptions(['confirming','failed','cancelled','pending_ship','shipped','completed','processing','refunded'],'全部订单状态')],
     ['source',[['','全部下单端'],['native','专家说 H5'],['legacy','历史 H5']]]
   ],'下单日期');
@@ -187,10 +207,12 @@ function csvCell(value){
 async function exportOrders(){
   const orders=filteredOrders().filter(matchesFulfillment);
   if(!orders.length||busy)return;
-  const rows=[['平台订单号','渠道订单号','履约方','UID','下单时间','订单状态','兑换商品与规格','数量','下单豆数','实扣豆数','累计退豆','承运商','物流单号']];
+  const rows=[['平台订单号','渠道订单号','履约方','UID','下单时间','订单状态','兑换商品与规格','数量','下单豆数','实扣豆数','累计退豆','承运商','物流单号','商品原价（豆）','秒杀优惠（豆）','券优惠（豆）','秒杀活动编号','活动名称','券编号','优惠券名称']];
   for(const o of orders)rows.push([o.id,o.channelId,fulfillmentName(o),o.uid,date(o.createdAt),labels[o.status]?.[0]||o.status,
     o.items.map(i=>i.name+' · '+i.variant+' × '+i.qty+' ('+(i.platformSkuId||i.skuId)+')').join(' / '),
-    sum(o.items,i=>i.qty),o.total,charged(o)?o.total:0,o.refunded,o.shipment?.carrier,o.shipment?.tracking]);
+    sum(o.items,i=>i.qty),o.total,charged(o)?o.total:0,o.refunded,o.shipment?.carrier,o.shipment?.tracking,
+    o.originalTotal??o.total,o.flashDiscount||0,o.couponDiscount||0,
+    ...['flashId','flashName'].map(field=>[...new Set(o.items.map(i=>i[field]).filter(Boolean))].join(' / ')),o.couponId,o.couponName]);
   const csv='\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.download='兑换订单-'+channels.find(([key])=>key===filters.fulfillment)[1]+'-'+localDay(new Date())+'.csv';
@@ -218,7 +240,7 @@ function afterView(){
       `<a class="order-id" href="${afterLink(a.id)}">${text(a.id)}</a><small class="sub">${date(a.createdAt,true)}</small>`,
       `<span class="order-id">${text(a.channelAfterId||(platform?'—':'待同步'))}</span><small class="sub">${platform?'平台自营':'迈戈处理'}</small>`,
       `<a class="order-id" href="${orderLink(a.orderId)}">${text(a.orderId)}</a><small class="sub">${text(o?.channelId)}</small>`,
-      text(a.uid||o?.uid),`<span class="after-reason">${text(a.reason)}</span>`,fmt(a.amount),badge(a.refundIssue?'refund_issue':a.status==='cancelled'?'withdrawn':a.status),
+      text(a.uid||o?.uid),`<span class="after-reason">${text(a.reason)}</span>`,fmt(a.amount),afterBadge(a),
       `<a href="${afterLink(a.id)}" class="link">${platform&&openAfter(a)?'处理申请':'查看详情'}</a>`];
   }));
   return head('售后管理','自营售后由平台处理，迈戈售后同步渠道进度')+channelPanel('售后',rows,a=>orders.get(a.orderId),tools,render);
@@ -226,12 +248,13 @@ function afterView(){
 const ledgerTypes={opening:'期初余额',hold:'兑换暂扣',debit:'兑换扣豆',release:'释放暂扣',refund:'售后退豆'};
 function ledgerDates(days, today=new Date()){
   if(!days)return {from:'',to:''};
-  const start=new Date(today);
-  start.setDate(start.getDate()-days+1);
+  const start=today.getTime()-(days-1)*86400000;
   return {from:localDay(start),to:localDay(today)};
 }
 function ledgerOverview(rows,tools){
   const {income,expense,net,debits,refunds}=ledgerSummary(rows);
+  const settled=rows.filter(l=>l.kind==='debit');
+  const flash=sum(settled,l=>l.flashDiscount),coupon=sum(settled,l=>l.couponDiscount);
   const presets=[[0,'全部'],[1,'今天'],[7,'近 7 天'],[30,'近 30 天']].map(([days,label])=>{
     const range=ledgerDates(days), active=range.from===filters.from && range.to===filters.to;
     return `<button type="button" data-cmd="ledger-period" data-id="${days}" class="${active?'active':''}" aria-pressed="${active}">${label}</button>`;
@@ -239,7 +262,8 @@ function ledgerOverview(rows,tools){
   const metrics=[
     ['平台收入',income,'兑换扣豆 '+fmt(debits)+' 笔','income'],
     ['平台支出',expense,'售后退豆 '+fmt(refunds)+' 笔','expense'],
-    ['净收入',net,'收入减去支出','net']
+    ['净收入',net,'收入减去支出','net'],
+    ['成交优惠',flash+coupon,'秒杀 '+fmt(flash)+' · 用券 '+fmt(coupon),'net']
   ];
   return `<section class="panel ledger-overview">
     <div class="panel-head"><h2>平台收支</h2><div class="segments" role="group" aria-label="记账时间范围">${presets}</div></div>
@@ -249,10 +273,10 @@ function ledgerOverview(rows,tools){
   </section>`;
 }
 function ledgerView(){
-  const rows=byLatest(state.ledger).filter(l=>matchesDate(l)&&matches([l.id,l.orderId,l.title,l.uid,l.afterId])&&(!filters.status||l.kind===filters.status)
+  const rows=byLatest(state.ledger).filter(l=>matchesDate(l)&&matches([l.id,l.orderId,l.title,l.uid,l.afterId,l.couponId,...(l.flashIds||[])])&&(!filters.status||l.kind===filters.status)
     &&(!filters.uid.trim()||String(l.uid)===filters.uid.trim()));
   const uidSearch=`<label class="searchbox uid-search">UID<input type="search" id="filteruid" aria-label="用户 UID" placeholder="输入完整用户 UID" value="${text(filters.uid)}"></label>`;
-  const tools=toolbar('流水号、订单号、售后单号或摘要',[['status',[['','全部交易类型'],...Object.entries(ledgerTypes)]]],'记账日期',uidSearch);
+  const tools=toolbar('流水、订单、售后、活动或券编号',[['status',[['','全部交易类型'],...Object.entries(ledgerTypes)]]],'记账日期',uidSearch);
   const signed=n=>`<b class="num ${n>0?'income':''}">${n>0?'+':''}${fmt(n)}</b>`;
   const uid=state.ledger[0]?.uid;
   const balance=`<span class="account">UID ${text(uid)} · 可用 <b>${fmt(state.balance)}</b> 豆 · 暂扣 <b>${fmt(state.held)}</b> 豆</span>`;
@@ -262,7 +286,9 @@ function ledgerView(){
       `<span class="num">${text(l.id)}</span>`,text(l.uid),
       `<strong>${text(ledgerTypes[l.kind]||'其他')}</strong><small class="sub ledger-title">${text(l.title)}</small>`,
       (l.orderId?`<a class="order-id" href="${orderLink(l.orderId)}">${text(l.orderId)}</a>`:'—')+
-      (l.afterId?`<a class="sub" href="${afterLink(l.afterId)}">${text(l.afterId)}</a>`:''),
+      (l.afterId?`<a class="sub" href="${afterLink(l.afterId)}">${text(l.afterId)}</a>`:'')+
+      (l.couponId?`<small class="sub">券 ${text(l.couponId)}</small>`:'')+
+      (l.flashIds||[]).map(id=>`<small class="sub">秒杀 ${text(id)}</small>`).join(''),
       signed(l.amount),signed(l.delta),fmt(l.balance),fmt(l.held),date(l.createdAt)])));
 }
 function logsView(){
@@ -286,7 +312,8 @@ function logContent(l){
 function paintMain(){
   if(!state)return;
   const views={overview,products:()=>catalogAdmin.renderProducts(channelPicker,filters.status),groups:catalogAdmin.renderGroups,orders:ordersView,aftersales:afterView,ledger:ledgerView,settings:catalogAdmin.renderSettings,dictionary:catalogAdmin.renderDictionary,logs:logsView};
-  $('#main').innerHTML=views[view||'overview']();
+  $('#main').innerHTML=['flash','coupons'].includes(view)?marketing.render(view,filters):views[view||'overview']();
+  marketing.refreshDetail();
 }
 function paint(keepCatalogFilters=false){
   if(!state)return;
@@ -345,8 +372,14 @@ function orderItem(item,request,settled=true){
   }
   if(Number.isFinite(item.salePrice)){
     const ratio=Number.isFinite(item.ratio)?' · 每元 '+fmt(item.ratio)+' 豆':'';
-    details.push([settled?'成交单价':'下单报价','¥'+item.salePrice.toFixed(2)+ratio]);
+    details.push([item.flashId||item.couponDiscount?'常规单价':settled?'成交单价':'下单报价','¥'+item.salePrice.toFixed(2)+ratio]);
   }
+  if(item.flashId)details.push(['秒杀活动',text(item.flashName)+' · '+text(item.flashId)],['秒杀单价',fmt(item.price)+' 豆']);
+  if(item.flashId||item.couponDiscount){
+    details.push(['整行原价',fmt(item.originalPrice*item.qty)+' 豆'],[item.flashId?'整行秒杀优惠':'整行券分摊',fmt(item.flashDiscount||item.couponDiscount)+' 豆'],
+      [settled?'整行实付':'整行应付',fmt(item.paid)+' 豆']);
+  }
+  if(request&&request.amount!=null)details.push(['本次可退',fmt(request.amount)+' 豆']);
   return `<div class="order-item"><div class="lineitem">${productVisual(item,item.variant)}<div><b>${fmt(item.price)} 豆</b>
     <small>${quantity}${!request&&item.refundedQty?' · 已退 '+fmt(item.refundedQty)+' 件':''}</small></div></div>${details.length?dl(details):''}</div>`;
 }
@@ -362,6 +395,11 @@ function orderContent(o){
   }
   const amounts=charged(o)?[['实扣豆数',fmt(o.total)+' 豆'],['累计退豆',fmt(o.refunded)+' 豆']]
     :[[o.status==='confirming'?'暂扣豆数':'已释放豆数',fmt(o.total)+' 豆'],['实扣豆数','0 豆']];
+  if(promoLabel(o)){
+    amounts.unshift(['商品原价',fmt(o.originalTotal)+' 豆'],['秒杀优惠',fmt(o.flashDiscount)+' 豆'],['优惠券抵扣',fmt(o.couponDiscount)+' 豆']);
+    if(o.couponId)amounts.push(['优惠券',text(o.couponName)],['券编号',text(o.couponId)]);
+    amounts.push([o.couponId?'优惠券状态':'秒杀资格',charged(o)?(o.couponId?'已核销':'已消耗'):o.status==='confirming'?'已锁定':'已释放']);
+  }
   if(o.stockStatus)amounts.push(['兑换库存',{held:'已暂扣',deducted:'已实扣',released:'已释放'}[o.stockStatus]]);
   content+=block('兑换商品',o.items.map(p=>orderItem(p,null,charged(o))).join('')+dl(amounts));
   content+=block('履约信息',dl([['下单端',o.source==='legacy'?'历史 H5 订单':'专家说 H5'],...fulfillmentRows(o),['交付类型',text(labels[o.kind]?.[0]||o.kind)],
@@ -391,12 +429,12 @@ function orderContent(o){
     }
   }
   const afters=state.aftersales.filter(a=>a.orderId===o.id);
-  if(afters.length)content+=block('关联售后',afters.map(a=>`<a class="related" href="${afterLink(a.id)}"><b>${text(a.id)}</b>${badge(a.status==='cancelled'?'withdrawn':a.status)}</a>`).join(''));
+  if(afters.length)content+=block('关联售后',afters.map(a=>`<a class="related" href="${afterLink(a.id)}"><b>${text(a.id)}</b>${afterBadge(a)}</a>`).join(''));
   return content+block('订单动态',timeline(o.timeline));
 }
 function afterContent(a){
   const o=orderBy(a.orderId);
-  let content=`<div class="draw-summary">${badge(a.refundIssue?'refund_issue':a.status==='cancelled'?'withdrawn':a.status)}<h2>${text(a.id)}</h2><span>UID ${text(a.uid||o?.uid)} · ${date(a.createdAt)}</span></div>`;
+  let content=`<div class="draw-summary">${afterBadge(a)}<h2>${text(a.id)}</h2><span>UID ${text(a.uid||o?.uid)} · ${date(a.createdAt)}</span></div>`;
   const items=requestedLines(a).map(line=>{
     const item=originalItem(o,line);
     return item?orderItem(item,line):`<p class="notice">${text(line.productId)} · ${text(line.variant)}（原订单行未找到）</p>`;
@@ -416,8 +454,8 @@ function afterContent(a){
       content+=block('审核操作',formOpen('after.review',a.id)+fieldSelect('审核结果','decision',[['approve','同意申请'],['reject','驳回申请']],'approve')+
         note+`<div class="actions"><button class="primary" type="submit">提交审核</button>${save}</div></form>`);
     }else if(['approved','returned'].includes(a.status)){
-      content+=block(a.status==='returned'?'核实寄回并退豆':'办理退豆',formOpen('after.refund',a.id)+
-        `<p class="notice">${a.status==='returned'?'请先核实退件已签收且验收通过。':''}确认后将退回 ${fmt(a.amount)} 免疫豆到原账户。</p>${note}<div class="actions"><button class="primary" type="submit">${a.status==='returned'?'验收通过并退豆':'确认退豆'}</button>${save}</div></form>`);
+      content+=block(a.amount===0?'核实寄回商品':a.status==='returned'?'核实寄回并退豆':'办理退豆',formOpen('after.refund',a.id)+
+        `<p class="notice">${a.status==='returned'?'请先核实退件已签收且验收通过。':''}${a.amount?'确认后将退回 '+fmt(a.amount)+' 免疫豆到原账户。':'该商品分摊后实付为 0 豆，本次仅完成退货。'}${promoLabel(o)?'已用优惠券或秒杀资格不返还。':''}</p>${note}<div class="actions"><button class="primary" type="submit">${!a.amount?'确认完成退货':a.status==='returned'?'验收通过并退豆':'确认退豆'}</button>${save}</div></form>`);
     }else{
       content+=block('处理记录',formOpen('after.note',a.id)+note+save+'</form>');
     }
@@ -482,7 +520,7 @@ document.addEventListener('click',async e=>{
   }
   if(cmd==='clear'){
     filters={...newFilters(),fulfillment:filters.fulfillment};
-    if(location.hash.includes('?')&&!channelPicker)location.hash='#'+view;else paintMain();
+    if(location.hash.includes('?')&&!channelPicker&&!ticketScope)location.hash='#'+view;else paintMain();
   }
 });
 $('#mobile-scrim').addEventListener('click',()=>document.body.classList.remove('nav-open'));

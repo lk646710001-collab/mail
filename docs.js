@@ -1,7 +1,7 @@
-import {marked} from './vendor/marked.js';
-import {icon,esc} from './shared.js';
-import {isStatic} from './deployment.js';
-import {sequenceFigure} from './sequence.js';
+import {marked} from './vendor/marked.js?v=3.4.0';
+import {icon,esc} from './shared.js?v=3.4.0';
+import {isStatic} from './deployment.js?v=3.4.0';
+import {sequenceFigure} from './sequence.js?v=3.4.0';
 
 const technical = new URLSearchParams(location.search).get('view') === 'technical';
 const view = technical ? 'technical' : 'product';
@@ -13,6 +13,7 @@ document.querySelector('.brand-symbol').innerHTML=icon('audio-lines');
 if (isStatic) document.querySelector('#environment-label').textContent='静态演示';
 
 const fulfillment = `
+| 活动与用券 | 在[秒杀活动](admin.html#flash)或[优惠券管理](admin.html#coupons)配置活动。H5 提供[限时秒杀](shop.html#flash)、[领券中心](shop.html#coupons)和[我的优惠券](shop.html#my-coupons)。报价与退款规则见第 14 节。 |
 | 商品编码 | 编辑页核对平台 SPU 和 SKU，迈戈选品同时保留外部编码。重新选入时恢复映射。 |
 | 兑换库存 | 下单先暂扣库存。自营扣豆成功后实扣库存。迈戈订单未决时保留占用，成功转实扣，确认取消或拒单后释放。 |
 | 物流和售后 | 后台按履约方核对，迈戈售后只读。H5 展示统一进度。自营发货满七天自动收货，未结售后暂停。主动收货时的售后处理见第 5.2 节。 |
@@ -28,7 +29,7 @@ const demo = isStatic ? {
 };
 const diagram=`<figure class="system-map">
   <div>专家说移动商城 · 运营后台</div><span aria-hidden="true">↓</span>
-  <div><b>专家说商城服务</b><small>商品与报价、订单、自营库存与发货、售后</small></div>
+  <div><b>专家说商城服务</b><small>商品与报价、秒杀与用券、订单、库存与发货、售后</small></div>
   <span aria-hidden="true">↓</span>
   <div class="map-pair">
     <div><b>专家说用户中心</b><small>登录与业务认证</small></div>
@@ -39,12 +40,12 @@ const diagram=`<figure class="system-map">
 </figure>`;
 
 async function read() {
-  const res=await fetch('/mail/plan.md');
+  const res=await fetch('/mail/plan.md?v=3.4.0');
   if(!res.ok) throw new Error('方案暂时无法读取，请刷新重试。');
   const raw=await res.text();
   const all=[...raw.matchAll(/^## (\d+)\. (.+)$/gm)];
   const chapters=all.map((m,i)=>({id:'s'+m[1],n:Number(m[1]),title:m[2],body:raw.slice(m.index+m[0].length,all[i+1]?.index??raw.length).trim()}));
-  const keep=technical?[1,3,4,5,6,7,8,9,10,11,12,13]:[1,2,3,4,5,6,7,9,10,11,12,13];
+  const keep=technical?[1,3,4,5,6,7,8,9,10,11,12,13,14]:[1,2,3,4,5,6,7,9,10,11,12,13,14];
   const selected=chapters.filter(s=>keep.includes(s.n));
   if (technical) selected.splice(1,0,demo);
   document.querySelector('#contents').innerHTML=selected.map(s=>'<a href="#'+s.id+'">'+esc(s.title)+'</a>').join('');
@@ -66,7 +67,7 @@ async function read() {
         pre.outerHTML=diagram;
       }
     });
-    host.querySelectorAll('#s5-1 + p + table, #s5-2 + table').forEach(table=>{
+    host.querySelectorAll('#s5-1 + p + table, #s5-2 + table, #s14-1 + p + table, #s14-3 + table, #s8-9 + p + table').forEach(table=>{
       table.classList.add('state-transitions');
       const labels=[...table.tHead.rows[0].cells].map(th=>th.textContent);
       for (const row of table.tBodies[0].rows) {

@@ -1,7 +1,7 @@
-import { esc, icon } from './shared.js';
-import { productEditor, readImage, codePair } from './admin-product.js';
-import { templates, references } from './dictionary.js';
-import { channelLookup, matchesCodes } from './catalog-search.js';
+import { esc, icon } from './shared.js?v=3.4.0';
+import { productEditor, readImage, codePair } from './admin-product.js?v=3.4.0';
+import { templates, references } from './dictionary.js?v=3.4.0';
+import { channelLookup, matchesCodes } from './catalog-search.js?v=3.4.0';
 
 const fmt = n => Number(n || 0).toLocaleString('zh-CN');
 const money = n => Number.isFinite(Number(n)) ? '¥' + Number(n).toFixed(2) : '—';

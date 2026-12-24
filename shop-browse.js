@@ -1,5 +1,7 @@
-import { esc, icon } from './shared.js';
-import { customerText } from './shop-copy.js';
+import { esc, icon } from './shared.js?v=3.4.0';
+import { customerText } from './shop-copy.js?v=3.4.0';
+import { flashQuote } from './marketing.js?v=3.4.0';
+import { activeDeal, currentPrice, previewTime, dealPrice, dealInfo, productCoupon, promoLinks, homeFlash } from './shop-marketing.js?v=3.4.0';
 
 const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
 const money = (n) => fmt(n) + ' 免疫豆';
@@ -67,17 +69,21 @@ export class ShopBrowse {
     if(filter.category&&p.categoryId!==filter.category&&p.category!==filter.category || filter.sub&&p.subcategory!==filter.sub) return [];
     const query=filter.term.trim().toLowerCase();
     const common=[p.name,p.brand,p.category,p.productType,p.subcategory,p.subtitle].join(' ').toLowerCase();
-    return (p.skus||[]).filter(s=>{
+    const state=this.state();
+    return (p.skus||[]).map(s=>{
+      const deal=flashQuote(state,p,s);
+      return {...s,deal,displayPrice:currentPrice(s,deal)};
+    }).filter(s=>{
       if(group&&!this.matchesGroup(group,p,s)) return false;
       if(buyable&&!enabled(s) || !s.onSale) return false;
-      if(filter.min!==''&&s.price<Number(filter.min)||filter.max!==''&&s.price>Number(filter.max))return false;
-      if(filter.wallet&&s.price*(s.minQty||1)>this.state().balance)return false;
+      if(filter.min!==''&&s.displayPrice<Number(filter.min)||filter.max!==''&&s.displayPrice>Number(filter.max))return false;
+      if(filter.wallet&&s.displayPrice*(s.minQty||1)>this.state().balance)return false;
       return !query||common.includes(query)||[s.id,s.variant,...Object.values(s.attrs||{})].join(' ').toLowerCase().includes(query);
-    }).sort((a,b)=>a.price-b.price || a.id.localeCompare(b.id));
+    }).sort((a,b)=>a.displayPrice-b.displayPrice || a.id.localeCompare(b.id));
   }
   entries(scope,filter=this.filter(scope)) {
     return this.state().products.map(p=>({p,skus:this.candidates(p,scope,filter)})).filter(r=>r.skus.length)
-      .sort((a,b)=>filter.sort==='price'?a.skus[0].price-b.skus[0].price:a.p.sort-b.p.sort);
+      .sort((a,b)=>filter.sort==='price'?a.skus[0].displayPrice-b.skus[0].displayPrice:a.p.sort-b.p.sort);
   }
   detailHash(p,s,scope) {
     const f=this.filter(scope);
@@ -102,9 +108,11 @@ export class ShopBrowse {
       +button('sort',f.sort==='price'?'豆价升序 '+icon('arrow-up-down',13):'推荐排序 '+icon('arrow-up-down',13),'sort-chip')+'</div>';
   }
   tile(row,scope) {
-    const {p,skus}=row,s=skus[0],range=skus.some(x=>x.price!==s.price);
-    return '<button class="product-tile" data-to="'+esc(this.detailHash(p,s,scope))+'"><div class="product-image"><img loading="lazy" src="'+productImage(s.image,p.image)+'" alt="'+esc(p.name)+'"></div><h3>'+esc(p.name)+'</h3><p class="sub">'
-      +esc(p.subtitle||p.subcategory||p.category)+'</p><div class="tile-bottom"><span class="price"><strong>'+fmt(s.price)+'</strong><small>免疫豆'+(range?'起':'')+'</small></span><small>'+skus.length+' 个规格</small></div></button>';
+    const {p,skus}=row,s=skus.find(k=>activeDeal(k.deal))||skus[0];
+    const range=skus.some(x=>x.displayPrice!==s.displayPrice) && s===skus[0];
+    const badge=activeDeal(s.deal)?'<span class="flash-mark">秒杀</span>':'';
+    return '<button class="product-tile" data-to="'+esc(this.detailHash(p,s,scope))+'"><div class="product-image">'+badge+'<img loading="lazy" src="'+productImage(s.image,p.image)+'" alt="'+esc(p.name)+'"></div><h3>'+esc(p.name)+'</h3><p class="sub">'
+      +esc(p.subtitle||p.subcategory||p.category)+'</p><div class="tile-bottom">'+dealPrice(s,s.deal,range)+'<small>'+skus.length+' 个规格</small></div>'+(previewTime(s.deal)?'<div class="sale-preview">'+previewTime(s.deal)+'</div>':'')+'</button>';
   }
   catalog(scope) {
     const rows=this.entries(scope);
@@ -118,7 +126,7 @@ export class ShopBrowse {
     const groupLink=g=>'<button class="category" data-to="group/'+esc(g.id)+'"><i>'+(g.iconImage?'<img src="'+esc(g.iconImage)+'" alt="">':icon(g.icon||'grid-2x2',20))+'</i><span>'+esc(g.name)+'</span></button>';
     return '<header class="topbar"><div class="brand"><span class="brand-tile">'+icon('audio-lines',23)+'</span><div class="brand-copy"><strong>听听专家说</strong><span>免疫豆商城</span></div></div><button data-to="wallet" class="wallet-pill">'+icon('coins',15)+' '+fmt(s.balance)+' <span>免疫豆</span></button></header>'
       +this.searchLink()+(showHero?'<button class="hero" data-to="product/'+esc(hero.id)+'"><img src="./assets/shop-hero.webp" alt="轻量随行保温杯"><span class="hero-words"><small>本期推荐</small><strong>轻量随行<br>保温杯</strong><span class="hero-cta">去兑换 '+icon('arrow-right',14)+'</span></span></button>':'')
-      +'<div class="categories">'+this.groups().map(groupLink).join('')+'</div><section id="goods" class="products-section"><div class="section-head"><h2>精选好物</h2></div>'+this.filterTools('home')+this.catalog('home')+'</section>'+this.bar('home');
+      +'<div class="categories">'+this.groups().map(groupLink).join('')+promoLinks()+'</div>'+homeFlash(s)+'<section id="goods" class="products-section"><div class="section-head"><h2>精选好物</h2></div>'+this.filterTools('home')+this.catalog('home')+'</section>'+this.bar('home');
   }
   categoryPage() {
     const scope='categories',f=this.filter(scope);
@@ -159,7 +167,7 @@ export class ShopBrowse {
     const sku=this.activeSku(skus);
 
     return this.header('商品详情',scope)+'<div class="detail-image"><img class="detail-img" src="'+productImage(sku?.image,p.image)+'" alt="'+esc(p.name)+'"></div><div class="pad detail-intro">'
-      +(sku?'<span class="price"><strong>'+fmt(sku.price)+'</strong><small>免疫豆</small></span>':'<b>暂不可兑</b>')+'<h1>'+esc(p.name)+'</h1><p class="sub">'+esc(p.subtitle||p.subcategory||p.category)+'</p></div>'
+      +(sku?dealPrice(sku,sku.deal):'<b>暂不可兑</b>')+'<h1>'+esc(p.name)+'</h1><p class="sub">'+esc(p.subtitle||p.subcategory||p.category)+'</p>'+dealInfo(sku?.deal)+productCoupon(this.state())+'</div>'
       +'<section class="section"><h2>兑换规格</h2>'+button('sheet-select','<span class="grow"><b>'+esc(sku?.variant||'当前条件下无可兑换规格')+'</b><small class="sub">'+skus.length+' 个可选规格</small></span>'+icon('chevron-right',18),'list-row',disabled(!sku))+'</section>'
       +'<section class="section info-list"><h2>商品与服务</h2><p>'+esc(p.productType)+'</p>'+(p.description?'<p class="product-description">'+esc(p.description)+'</p>':'')+'<p>配送范围内包邮。发货前可申请整单退款，发货后按包裹和可退数量申请退货。</p></section>'
       +'<div class="takebar"><button data-to="cart" class="link-icon">'+icon('shopping-cart',19)+'购物车</button>'+button('sheet-cart','加入购物车','soft',disabled(!sku))+button('sheet-buy',sku?'立即兑换':'暂不可兑','primary',disabled(!sku))+'</div>';
@@ -197,15 +205,15 @@ export class ShopBrowse {
     const axis=selected&&axisValue(selected);
     const visible=firstAxis?choices.filter(row=>axisValue(row)===axis):choices;
     const firstAxisButtons=unique(choices.map(axisValue)).map(v=>button('zone-axis',esc(v),axis===v?'on':'',attr('sku',choices.find(row=>axisValue(row)===v).s.id))).join('');
-    const options=visible.map(({s})=>button('zone-sku','<b>'+esc(s.attrs?.['面额']||s.attrs?.['时长']||s.attrs?.['期限']||s.variant)+'</b><small>'+money(s.price)+'</small>',!needsFace&&s.id===this.skuId?'zone-option on':'zone-option',attr('sku',s.id)+' '+disabled(type==='topup'&&!phone.confirmed))).join('');
+    const options=visible.map(({s})=>button('zone-sku','<b>'+esc(s.attrs?.['面额']||s.attrs?.['时长']||s.attrs?.['期限']||s.variant)+'</b><small>'+money(s.displayPrice)+(activeDeal(s.deal)?' · 秒杀 <del>'+fmt(s.price)+'</del>':'')+'</small>',!needsFace&&s.id===this.skuId?'zone-option on':'zone-option',attr('sku',s.id)+' '+disabled(type==='topup'&&!phone.confirmed))).join('');
     let account='';
     if(type==='topup') account='<section class="section zone-section"><h2>充值手机号</h2><div class="phone-confirm"><input id="topup-account" aria-label="充值手机号" inputmode="tel" maxlength="11" autocomplete="off" placeholder="请输入 11 位手机号" value="'+esc(phone.number)+'">'+button('phone-confirm',phone.confirmed?'已核对':'确认号码','soft')+'</div></section>';
     const rules=selected?.s.rulesText||selected?.p.rulesText||defaultRules[type]||'';
     return top+account+'<section class="section zone-section">'+filters
       +(firstAxis?'<h2>选择'+firstAxis+'</h2><div class="choices axis-list">'+firstAxisButtons+'</div>':'')
-      +'<h2>'+({topup:'选择充值面额',video:'选择会员时长',redpacket:'选择红包面额'}[type])+'</h2><div class="zone-options">'+options+'</div></section>'
+      +'<h2>'+({topup:'选择充值面额',video:'选择会员时长',redpacket:'选择红包面额'}[type])+'</h2><div class="zone-options">'+options+'</div>'+(!needsFace?dealInfo(selected.s.deal):'')+productCoupon(this.state())+'</section>'
       +(type==='topup'?'':'<section class="section info-list"><h2>使用规则</h2><p>'+esc(customerText(rules))+'</p>'+ (type==='redpacket'?'<p>有效期以券面和订单标注为准。</p>':'')+'</section>')
-      +'<div class="takebar"><div class="amount"><span>应付</span><b>'+ (needsFace?'待选面额':money(selected.s.price*(selected.s.minQty||1)))+'</b></div>'+button('zone-buy',opts.action,'primary',disabled(needsFace))+'</div>';
+      +'<div class="takebar"><div class="amount"><span>应付</span><b>'+ (needsFace?'待选面额':money(selected.s.displayPrice*(selected.s.minQty||1)))+'</b></div>'+button('zone-buy',opts.action,'primary',disabled(needsFace))+'</div>';
   }
   openSheet(kind) {
     this.sheet=kind;
@@ -238,7 +246,7 @@ export class ShopBrowse {
     let optionBlocks='';
     if(searchEnabled&&this.skuSearch){
       const query=this.skuSearch.trim().toLowerCase(),found=ctx.skus.filter(s=>[s.variant,s.id,...Object.values(s.attrs||{})].join(' ').toLowerCase().includes(query));
-      optionBlocks='<div class="choices sku-block">'+(found.map(s=>button('sku-hit',esc(s.variant)+' · '+money(s.price),s.id===sku.id?'on':'',attr('sku',s.id))).join('')||'<p class="sub">没有匹配的可用规格</p>')+'</div>';
+      optionBlocks='<div class="choices sku-block">'+(found.map(s=>button('sku-hit',esc(s.variant)+' · '+money(s.displayPrice),s.id===sku.id?'on':'',attr('sku',s.id))).join('')||'<p class="sub">没有匹配的可用规格</p>')+'</div>';
     } else {
       optionBlocks=dims.map((d,idx)=>'<fieldset class="sku-block"><legend>'+esc(d)+'</legend><div class="choices">'+unique(ctx.all.map(s=>s.attrs?.[d])).map(v=>{
         const match=ctx.skus.find(s=>s.attrs?.[d]===v&&dims.slice(0,idx).every(k=>s.attrs?.[k]===attrs[k]));
@@ -248,8 +256,10 @@ export class ShopBrowse {
     }
     const maxQty=Math.min(sku.stock,999);
     this.qty=Math.max(sku.minQty,Math.min(this.qty,maxQty));
-    this.modal.innerHTML='<div class="sheet-head"><h2>选择规格</h2>'+button('close',icon('x',20),'icon-btn','aria-label="关闭"')+'</div><div class="sheet-top"><img src="'+productImage(sku.image,ctx.p.image)+'" alt=""><div><h3>'+esc(ctx.p.name)+'</h3><b class="sku-money">'+money(sku.price)+'</b><small>'+esc(sku.variant)+' · 库存 '+fmt(sku.stock)+'</small></div></div><div class="sheet-scroll">'+(searchEnabled?'<input id="sku-search" name="skuSearch" type="search" placeholder="搜索规格或 SKU 编号" aria-label="搜索规格" value="'+esc(this.skuSearch||'')+'">':'')+optionBlocks+
-    '<div class="row qty-row"><div><b>兑换数量</b><small>'+fmt(sku.minQty)+' 件起兑</small></div><div class="quantity">'+button('sku-minus',icon('minus',14),'','aria-label="减少数量" '+disabled(this.qty<=sku.minQty))+'<span>'+this.qty+'</span>'+button('sku-plus',icon('plus',14),'','aria-label="增加数量" '+disabled(this.qty>=maxQty))+'</div></div></div><div class="sheet-actions">'+button('sku-submit',this.sheetAction==='cart'?'确认加入购物车':this.sheetAction==='buy'?'确认规格，去兑换':'确定','primary wide')+'</div>';
+    const exceeded=activeDeal(sku.deal)&&this.qty>sku.deal.available;
+    const warning=exceeded?'<p class="form-error" role="alert">本次最多可秒杀 '+fmt(sku.deal.available)+' 件，请减少数量。</p>':'';
+    this.modal.innerHTML='<div class="sheet-head"><h2>选择规格</h2>'+button('close',icon('x',20),'icon-btn','aria-label="关闭"')+'</div><div class="sheet-top"><img src="'+productImage(sku.image,ctx.p.image)+'" alt=""><div><h3>'+esc(ctx.p.name)+'</h3>'+dealPrice(sku,sku.deal)+'<small>'+esc(sku.variant)+' · 库存 '+fmt(sku.stock)+'</small></div></div><div class="sheet-scroll">'+dealInfo(sku.deal)+(searchEnabled?'<input id="sku-search" name="skuSearch" type="search" placeholder="搜索规格或 SKU 编号" aria-label="搜索规格" value="'+esc(this.skuSearch||'')+'">':'')+optionBlocks+
+    '<div class="row qty-row"><div><b>兑换数量</b><small>'+fmt(sku.minQty)+' 件起兑</small></div><div class="quantity">'+button('sku-minus',icon('minus',14),'','aria-label="减少数量" '+disabled(this.qty<=sku.minQty))+'<span>'+this.qty+'</span>'+button('sku-plus',icon('plus',14),'','aria-label="增加数量" '+disabled(this.qty>=maxQty))+'</div></div>'+warning+'</div><div class="sheet-actions">'+button('sku-submit',this.sheetAction==='cart'?'确认加入购物车':this.sheetAction==='buy'?'确认规格，去兑换':'确定','primary wide',disabled(exceeded))+'</div>';
     this.modal.querySelector('.sheet-scroll').scrollTop=top;
     if(keepSearch&&active){const input=this.modal.querySelector('#sku-search');input?.focus({preventScroll:true});input?.setSelectionRange(cursor,cursor);}
   }

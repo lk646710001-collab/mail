@@ -51,12 +51,46 @@ export function recordOperation(prev,next,a,result){
   function log(category,action,target,summary=action){
     if(!changes.length)return;
     const callback=['channel.refresh','after.channelApprove','after.channelReject','after.channelRefund','order.deliver'].includes(type);
-    const user=['order.cancel','order.receive','after.cancel','after.return','after.create'].includes(type);
+    const user=['order.create','coupon.claim','order.cancel','order.receive','after.cancel','after.return','after.create'].includes(type);
     const actor=type==='order.autoReceive'?'商城系统':user?'用户 UID '+next.uid:callback?'迈戈接口（模拟）':'商城运营（演示）';
     next.auditLog.unshift({id:crypto.randomUUID(),createdAt:new Date().toISOString(),
       actor,category,action,target,summary,changes});
   }
   const {type}=a;
+  if(type==='coupon.claim'){
+    const ticket=find(next.tickets,result.id);
+    change('领取券号','',ticket.id);
+    return log('优惠券','领取优惠券',find(next.batches,ticket.batchId).name+' · '+ticket.id);
+  }
+  if(type.startsWith('flash.')||type.startsWith('coupon.')){
+    const flash=type.startsWith('flash.'),list=flash?'flashes':'batches';
+    const old=find(prev[list],result.id),item=find(next[list],result.id);
+    const category=flash?'秒杀活动':'优惠券';
+    const operation={'coupon.add':'追加发券','coupon.stop':'停止发券','flash.end':'提前结束秒杀'}[type]||
+      ((item.published&&!old?.published?'发布':old?'编辑':'创建')+category);
+    for(const [key,title] of Object.entries({name:'名称',published:'发布',start:'开始',end:'结束',endedAt:'提前结束',
+      stoppedAt:'停止领取',quantity:'发行总量',perUser:'每人限领',threshold:'使用门槛',amount:'减免豆数',
+      rate:'折扣',cap:'优惠上限',claimStart:'领取开始',claimEnd:'领取结束',useStart:'使用开始',useEnd:'使用结束',revision:'版本'}))
+      change(title,old?.[key],item[key]);
+    if(flash){
+      const describe=i=>i&&[i.price+' 豆','总量 '+(i.limit??'不限'),i.maxOrders+' 次',i.maxQty+' 件'].join(' · ');
+      for(const sku of new Set([...(old?.items||[]),...item.items].map(i=>i.skuId)))
+        change(sku,describe(old?.items.find(i=>i.skuId===sku)),describe(item.items.find(i=>i.skuId===sku)));
+    }
+    return log(category,operation,item.name+' · '+item.id);
+  }
+  if(['order.create','order.resolve','order.cancel'].includes(type)){
+    const o=find(next.orders,result.id),previous=find(prev.orders,o.id);
+    if(o.payment!==previous?.payment&&(o.couponId||o.flashIds?.length)){
+      const label=o.couponId?'优惠券':'秒杀资格';
+      const action={held:'锁定',paid:'核销',released:'释放'}[o.payment]+label;
+      const changes=[{label,before:previous?.payment==='held'?'已锁定':'',after:action},
+        {label:'优惠豆数',before:'',after:String(o.flashDiscount+o.couponDiscount)}];
+      next.auditLog.unshift({id:crypto.randomUUID(),createdAt:new Date().toISOString(),category:'营销',
+        actor:type==='order.resolve'?'商城运营（演示）':'用户 UID '+o.uid,action,summary:action,
+        target:o.id+' · '+(o.couponId||o.flashIds.join('、')),changes});
+    }
+  }
   if(['order.receive','order.autoReceive','order.cancel'].includes(type)){
     const o=find(next.orders,a.orderId),old=find(prev.orders,o.id);
     change('订单状态',status[old.status],status[o.status]);
