@@ -1,5 +1,5 @@
-import { esc, icon } from './shared.js?v=3.4.0';
-import { flashQuote, flashStatus, batchStatus, ticketStatus } from './marketing.js?v=3.4.0';
+import { esc, icon } from './shared.js?v=4.0.0';
+import { flashQuote, flashStatus, batchStatus, ticketStatus } from './marketing.js?v=4.0.0';
 
 const e=value=>esc(String(value??''));
 const fmt=n=>Number(n||0).toLocaleString('zh-CN');

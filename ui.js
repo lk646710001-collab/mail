@@ -1,4 +1,4 @@
-import { paths } from './icons.js?v=3.4.0';
+import { paths } from './icons.js?v=4.0.0';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'

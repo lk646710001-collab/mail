@@ -1,8 +1,9 @@
-import { publicState, transact, migrateState } from './domain.js?v=3.4.0';
-import { createSeed } from './seed.js?v=3.4.0';
-import { nextChannelEvent } from './fulfillment.js?v=3.4.0';
+import { publicState, transact, migrateState } from './domain.js?v=4.0.0';
+import { createSeed } from './seed.js?v=4.0.0';
+import { nextChannelEvent } from './fulfillment.js?v=4.0.0';
 
-const databaseName = 'expert-mall-demo:' + new URL('.', import.meta.url).pathname;
+import {edition} from './edition.js?v=4.0.0';
+const databaseName = 'expert-mall-demo:' + new URL('.', import.meta.url).pathname + (edition==='v3'?'':edition);
 const storeName = 'demo';
 const stateKey = 'state';
 const changeKey = databaseName + ':changed';
@@ -12,10 +13,10 @@ let connection, latest, channel, channelTimer, marketingTimer, nextBoundary, wat
 function database() {
   if (connection) return connection;
   connection = new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 7);
+    const request = indexedDB.open(databaseName, 8);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) {
-        request.result.createObjectStore(storeName).add(createSeed(), stateKey);
+        request.result.createObjectStore(storeName).add(createSeed(Date.now(),edition), stateKey);
         return;
       }
       const store = request.transaction.objectStore(storeName);
@@ -50,6 +51,7 @@ async function access(action) {
       try {
         const current = request.result;
         if (!current) throw new Error('浏览器中的演示存档无法读取，请重新打开工作台。');
+        if(current.edition!==edition)throw new Error('演示存档版本不匹配，请重新打开工作台。');
         outcome = action ? transact(current, action) : { state: current };
         if (outcome.state !== current) store.put(outcome.state, stateKey);
       } catch (error) {

@@ -1,10 +1,11 @@
-import { connect, act, esc, icon } from './shared.js?v=3.4.0';
-import { ShopBrowse, buyingSku, canBuy, productImage } from './shop-browse.js?v=3.4.0';
-import { customerText } from './shop-copy.js?v=3.4.0';
-import { walletEntries } from './ledger.js?v=3.4.0';
-import { flashQuote, checkoutQuote, refundEstimate } from './marketing.js?v=3.4.0';
-import { dealPrice, previewTime, updateClocks, flashPage, couponBook, couponCenter, ticketCount, couponChooser } from './shop-marketing.js?v=3.4.0';
-import { activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js?v=3.4.0';
+import { connect, act, esc, icon } from './shared.js?v=4.0.0';
+import { ShopBrowse, buyingSku, canBuy, productImage } from './shop-browse.js?v=4.0.0';
+import { customerText } from './shop-copy.js?v=4.0.0';
+import { walletEntries } from './ledger.js?v=4.0.0';
+import { flashQuote, checkoutQuote, refundEstimate } from './marketing.js?v=4.0.0';
+import { dealPrice, previewTime, updateClocks, flashPage, couponBook, couponCenter, ticketCount, couponChooser } from './shop-marketing.js?v=4.0.0';
+import { activeAfter, canCloseOnReceipt, receiptDueAt } from './fulfillment.js?v=4.0.0';
+import { edition, hasChannels, hasMarketing, withEdition, legacyMallUrl, legacyOrdersUrl } from './edition.js?v=4.0.0';
 
 const app = document.querySelector('#shop');
 const e = (value) => esc(String(value ?? ''));
@@ -22,8 +23,10 @@ const date = (s) =>
       })
     : '';
 const money = (n) => `${fmt(n)} 免疫豆`;
-const kinds = {platform:'实物配送',physical:'实物配送',topup:'话费充值',video:'视频会员',redpacket:'红包兑换'};
-const cartGroup = p => p?.productSource === 'platform' ? 'platform' : p?.subtype;
+const kinds = {physical:'实物配送',topup:'话费充值',video:'视频会员',redpacket:'红包兑换'};
+const cartGroup = p => p.providerId+':'+p.subtype;
+const workspace = e(withEdition('/mail/index.html'));
+document.title=(hasChannels?'免疫豆商城':'IP 周边商城')+' · 听听专家说 '+edition.toUpperCase();
 
 const orderStatus = {
   confirming:'确认中',
@@ -45,7 +48,7 @@ const afterStatus = {
   cancelled: '已撤销',
   closed: '已关闭',
 };
-let state, busy = false;
+let state, busy = false, submitting=false;
 let cardVisible = '',
   draft,
   notifyTimer,
@@ -55,7 +58,7 @@ let initializedPicks = false;
 let orderFilter = '全部';
 let ticketTab='可使用';
 let addressContext = '';
-const startKey = 'expert-mall:checkout';
+const startKey = 'expert-mall:checkout:'+edition;
 try {
   draft = JSON.parse(sessionStorage.getItem(startKey));
 } catch {}
@@ -115,9 +118,66 @@ function bar(active) {
 function stepper(name, value, max, attrs = '', min = 1) {
   return `<div class="quantity">${cmd(name, ic('minus', 13), '', `aria-label="减少数量" data-step="-1" ${attrs} ${disabled(value <= min)}`)}<span>${value}</span>${cmd(name, ic('plus', 13), '', `aria-label="增加数量" data-step="1" ${attrs} ${disabled(value >= max)}`)}</div>`;
 }
+const guest = () => state.identity==='guest';
+const accessAction = () => guest()?'去登录':'去认证';
+const requireIdentity = () => ['guest','unverified'].includes(state.identity);
+function identityAction() {
+  const title=guest()?'请先登录专家说':'请先完成专家说认证';
+  return `<section class="identity-action"><span>${ic('shield-check',20)}${title}</span>${cmd('identify',accessAction(),'primary')}</section>`;
+}
+function externalLink(url, fallback, label, cls='') {
+  if(!url)return routeButton(fallback,label,cls);
+  return `<a href="${e(url)}" class="${cls}" rel="noreferrer">${label}</a>`;
+}
+function legacyLink(){
+  return externalLink(legacyOrdersUrl,'legacy-orders',`<span class="link-row">${ic('history',18)}${hasChannels?'原福利商城订单与售后':'福利商城订单与售后'}</span>${ic('chevron-right',16)}`,'list-row');
+}
+function beanCenter(){
+  const entry=(title,subtitle,img)=>`<img src="${img}" alt=""><span class="grow"><strong>${title}</strong><small>${subtitle}</small></span>${ic('chevron-right',20)}`;
+  const name=hasChannels?'免疫豆商城':'专家说 IP 周边商城';
+  const modes=[['verified','已认证'],['unverified','未认证'],['guest','未登录']];
+  return `<section class="bean-center">
+    <header class="row"><div class="brand"><span class="brand-tile">${ic('audio-lines',24)}</span><h1>我的免疫豆</h1></div>
+      <a href="${workspace}" class="icon-btn" aria-label="返回工作台" title="返回工作台">${ic('layout-dashboard',20)}</a></header>
+    <div class="bean-balance"><span>${ic('coins',16)} 可用免疫豆</span>
+      <div class="row"><b>${guest()?'登录后查看':fmt(state.balance)}</b>${guest()?cmd('identify','去登录','soft'):routeButton('wallet?from=beans','收支明细 '+ic('chevron-right',16),'bean-details')}</div>
+      ${guest()?'':`<small>UID ${e(state.uid)} · ${state.identity==='verified'?'已认证':'未认证'}</small>`}
+    </div>
+    <h2>免疫豆兑换</h2>
+    ${routeButton('home',entry(name,hasChannels?'精选好物与生活权益':'纪念杯、帆布袋、笔记本','/mail/assets/mug.webp'),'mall-entry')}
+    ${hasChannels?'':externalLink(legacyMallUrl,'legacy',entry('免疫豆福利商城','日用好物与会员权益','/mail/assets/headphones.webp'),'mall-entry')}
+    <h2>订单服务</h2>
+    ${link('orders','shopping-bag',hasChannels?'我的兑换订单':'IP 周边订单')}
+    ${legacyLink()}
+    <details class="identity-settings"><summary>${ic('settings',16)} 演示账号状态</summary>
+    <div>${modes.map(([value,label])=>cmd('identity-mode',label,'',`data-id="${value}" aria-pressed="${state.identity===value}"`)).join('')}</div></details>
+  </section>`;
+}
+function legacyCenter(ordersOnly){
+  const title=ordersOnly?'福利商城订单与售后':'免疫豆福利商城';
+  const records=state.legacyOrders||[];
+  const old=state.orders.filter(o=>o.source==='legacy');
+  return `${header(title,'beans')}<section class="pad">
+    <p class="sub">原商城演示 · ${hasChannels?'仅提供历史订单及售后查询':'与 IP 周边商城共用免疫豆余额'}</p>
+    ${guest()?'':kv('当前可用',money(state.balance))}
+    ${!ordersOnly?`<div class="legacy-gift"><div>${ic('gift',32)}</div><h2>福利商城体验礼</h2><p class="sub">模拟兑换，仅用于体验账户余额变化</p>
+      ${requireIdentity()?identityAction():cmd('legacy-buy','兑换 · 500 免疫豆','primary wide mt',disabled(state.balance<500))}
+      ${!guest()&&state.balance<500?'<p class="sub mt">免疫豆不足</p>':''}</div>`:''}
+    ${guest()?ordersOnly?identityAction():'':`<h2>原商城订单</h2>
+      ${records.map(o=>`<div class="list-row"><div><strong>${e(o.name||'福利商城体验礼')}</strong>
+        <p class="sub">${e(o.id)} · ${date(o.createdAt)}</p><small>${e(o.statusText||'兑换成功')}</small></div><b>${money(o.total)}</b></div>`).join('')}
+      ${old.map(orderCard).join('')}
+      ${!records.length&&!old.length?empty('receipt-text','暂无历史订单','福利商城的订单和售后进度会在这里显示。'):''}`}
+    ${routeButton('beans','返回我的免疫豆','line-button wide mt')}
+  </section>`;
+}
 function wallet() {
   const rows=walletEntries(state);
-  return `${header('我的免疫豆', 'me')}
+  if(!hasChannels){
+    rows.push(...state.legacyOrders.map(o=>({title:'福利商城兑换 · 体验礼',amount:-o.total,createdAt:o.createdAt})));
+    rows.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+  }
+  return `${header('我的免疫豆', afterOrigin()==='beans'?'beans':'me')}
     <div class="wallet-block"><span class="minor">可用免疫豆</span><br><b>${fmt(state.balance)}</b></div>
     <div class="pad"><h2>收支明细</h2>${rows.map(l=>`<div class="list-row">
       <div class="grow"><div class="label-name">${e(l.title)}</div><div class="sub">${e(date(l.createdAt))}</div></div>
@@ -125,17 +185,21 @@ function wallet() {
     </div>`).join('')||'<p class="sub mt">暂无商城收支记录</p>'}</div>`;
 }
 function me() {
+  if(guest())return `${header('我的','home')}${identityAction()}<div class="pad">${link('beans','coins','我的免疫豆')}</div>${bar('me')}`;
   return `<div class="pad profile"><span class="avatar">${ic('user-round')}</span><div><h1>专家说商城会员</h1><p class="sub">UID ${e(state.uid)}</p></div></div><div class="wallet-block row"><div><span class="minor">我的免疫豆</span><br><b>${fmt(state.balance)}</b></div>${routeButton('wallet', '收支明细 ' + ic('chevron-right', 14), 'tiny-action')}</div>
   <section class="section"><div class="section-head"><h2>我的兑换</h2>${routeButton('orders', '全部订单 ' + ic('chevron-right', 14), 'tiny-action')}</div><div class="mini-grid">${[
     ['待发货', 'package'],
     ['待收货', 'truck'],
     ['售后', 'rotate-ccw'],
-    ['历史订单', 'history'],
+    ['已完成', 'package-check'],
   ]
     .map(([f, i]) => cmd('my-filter', `${ic(i, 21)}${e(f)}`, '', `data-filter="${f}"`))
     .join(
       '',
-    )}</div></section><section class="section">${link('my-coupons','ticket','我的优惠券',ticketCount(state)+' 张可用')}${link('addresses', 'map-pin', '收货地址')}${link('afters?from=me', 'rotate-ccw', '我的售后')}<a href="/mail/index.html" class="list-row"><span class="link-row">${ic('layout-dashboard', 18)}演示工作台</span>${ic('chevron-right', 16)}</a></section>${bar('me')}`;
+    )}</div></section><section class="section">${hasMarketing?link('my-coupons','ticket','我的优惠券',ticketCount(state)+' 张可用'):''}
+      ${link('addresses', 'map-pin', '收货地址')}${link('afters?from=me', 'rotate-ccw', '我的售后')}
+      ${link('beans','coins','我的免疫豆') }${hasChannels?legacyLink():''}
+      <a href="${workspace}" class="list-row"><span class="link-row">${ic('layout-dashboard', 18)}演示工作台</span>${ic('chevron-right', 16)}</a></section>${bar('me')}`;
 }
 function cartProblem(sku, qty) {
   if (!sku?.onSale || sku.channelOnSale === false) return '规格已下架';
@@ -153,7 +217,7 @@ function cartLine(i) {
   const p = byId(i.productId), sku = buyingSku(p,i);
   const attrs = `data-id="${e(p.id)}" data-v="${e(i.variant)}" data-sku="${e(i.skuId || '')}"`;
   const problem = cartProblem(sku, i.qty);
-  const offer=flashQuote(state,p,sku);
+  const offer=hasMarketing?flashQuote(state,p,sku):null;
   const on = !problem && picked.has(lineKey(i));
   const changes = [];
   if(offer?.active&&offer.reason&&!problem)changes.push(offer.reason+'，当前为普通价');
@@ -171,22 +235,29 @@ function cartLine(i) {
     <div class="cart-tools">${controls}${cmd('remove', '移除', 'tiny-action', attrs)}</div></div>`;
 }
 function cartSection([group,rows], index, groups) {
-  const split = groups.some(([key])=>key==='platform') && groups.some(([key])=>key==='physical');
-  const label = split && ['platform','physical'].includes(group) ? '配送包裹 '+(index+1) : kinds[group];
+  const type=byId(rows[0].productId).subtype;
+  const sameType=groups.filter(([,items])=>byId(items[0].productId).subtype===type);
+  const label=sameType.length===1?kinds[type]:(type==='physical'?'配送包裹':kinds[type])+' '+(sameType.indexOf(groups[index])+1);
   const selected = pickedItems(group);
   const {total,error}=selected.length?checkoutQuote(state,selected,''):{total:0,error:''};
   const count = selected.reduce((sum,i) => sum + i.qty, 0);
-  const icon = group === 'physical' || group === 'platform' ? 'package' : 'ticket';
+  const icon = type==='physical' ? 'package' : 'ticket';
   return `<section class="section"><h2 class="group-title">${ic(icon, 17)}${label}</h2>
     ${rows.map(cartLine).join('')}
     ${error?`<p class="notice warning">${e(error)}</p>`:''}
     <div class="row mt"><div><span class="minor">合计</span>${price(total)}</div>
-      ${cmd('checkout-cart', `去结算 (${count})`, 'primary', `data-group="${group}" ${disabled(!count||!!error)}`)}</div></section>`;
+      ${cmd('checkout-cart', `去结算 (${count})`, 'primary', `data-group="${e(group)}" ${disabled(!count||!!error)}`)}</div></section>`;
 }
 function cart() {
-  const groups = Object.keys(kinds)
-    .map(k => [k, state.cart.filter(i => cartGroup(byId(i.productId)) === k)])
-    .filter(([, rows]) => rows.length);
+  const buckets=new Map();
+  for(const item of state.cart){
+    const p=byId(item.productId);
+    if(!p)continue;
+    const group=cartGroup(p);
+    if(!buckets.has(group))buckets.set(group,[]);
+    buckets.get(group).push(item);
+  }
+  const groups=[...buckets];
   return `<div class="pad row"><h1>购物车</h1><span class="sub">${state.cart.reduce((s, i) => s + i.qty, 0)} 件商品</span></div>${
     !groups.length
       ? empty(
@@ -198,7 +269,7 @@ function cart() {
       : groups.map(cartSection).join('')
   }${bar('cart')}`;
 }
-function setOffer(target,choice='auto'){
+function setOffer(target,choice=hasMarketing?'auto':''){
   const quote=checkoutQuote(state,target.items,choice);
   if(quote.error)return quote.error;
   target.requestId=uid();
@@ -221,7 +292,7 @@ function currentOffer(){
 function beginCheckout(items, fromCart, phone) {
   const products = items.map((i) => byId(i.productId));
   const skus = products.map((p,i)=>buyingSku(p,items[i]));
-  if (skus.some((s, i) => !canBuy(s) || s.stock < items[i].qty || items[i].qty<s.minQty))
+  if (!items.length || skus.some((s, i) => !canBuy(s) || s.stock < items[i].qty || items[i].qty<s.minQty))
     return notice('商品库存或上架状态已变化，请调整后重试');
   if (new Set(products.map(cartGroup)).size > 1)
     return notice('不同包裹或交付方式的商品请分开结算');
@@ -254,6 +325,7 @@ const restricted = (a) => /新疆|西藏|香港|澳门|台湾/.test((a?.region |
 function checkout() {
   if (!draft?.items?.length)
     return `${header('确认兑换')}${empty('shopping-bag', '暂无待结算商品', '先挑选商品再来确认。', routeButton('home', '去逛商城', 'primary'))}`;
+  if(guest())return header('确认兑换',draft.fromCart?'cart':'home')+identityAction();
   const {quote,stale,invalid}=currentOffer();
   const {total}=quote;
   const lines=draft.items.map(i=>({...i,...quote.items.find(row=>row.skuId===i.skuId)}));
@@ -273,24 +345,24 @@ function checkout() {
   return `${header('确认兑换', draft.fromCart ? 'cart' : 'home')}<section class="pad"><div class="section-head"><h2>${physical ? '收货信息' : recharge ? '充值账户' : '交付信息'}</h2></div>${physical ? cmd('checkout-address', `<div class="grow">${addressText(a)}</div>${ic('chevron-right', 17)}`, 'list-row') : recharge ? `${field('充值手机号', 'account', draft.account, 'inputmode="tel" maxlength="11" placeholder="请输入 11 位手机号"')}<label class="field checkbox"><input id="confirm-account" type="checkbox" ${draft.accountConfirmed ? 'checked' : ''}>已核对充值号码</label>` : '<p class="sub">兑换成功后，可在本单详情中查看卡密。</p>'}</section>
   <section class="section"><h2>兑换清单</h2>${lines.map(orderLine).join('')}</section>
   <section class="section"><h2>免疫豆明细</h2>
-    ${kv('商品原价',money(quote.originalTotal))}
+    ${kv(hasMarketing?'商品原价':'商品合计',money(quote.originalTotal))}
     ${quote.flashDiscount?kv('秒杀优惠','−'+money(quote.flashDiscount)):''}
-    ${couponChooser(quote,draft.choice,stale||invalid)}
+    ${hasMarketing?couponChooser(quote,draft.choice,stale||invalid):''}
     ${quote.couponDiscount?kv('优惠券抵扣','−'+money(quote.couponDiscount)):''}
     ${physical?kv('配送费',restricted(a)?'该地址暂不可兑':'包邮'):''}
-    ${kv('当前余额',money(state.balance))}
+    ${kv('当前可用余额',money(state.balance))}
     ${total<=state.balance?kv('预计兑换后余额',money(state.balance-total)):''}
     ${quote.flashDiscount||quote.couponDiscount?'<p class="sub mt">兑换成功后，即使退款也不返还秒杀资格或优惠券。</p>':''}
   </section>
-  <div class="pad">${block && !stale ? `<p class="notice warning">${e(block)}</p>` : ''}${stale ? `<p class="notice warning">规格或优惠有变，请更新报价并重新确认。</p>` : ''}</div>
-  ${takebar(`<div class="amount"><span>${stale?'上次报价':'应付'}</span><b>${money(stale?draft.quotedTotal??total:total)}</b></div>${stale ? cmd('requote', '更新报价', 'primary') : cmd('submit-order', busy ? '提交中…' : '确认兑换', 'primary', disabled(busy || !!block))}`)}`;
+  <div class="pad">${block && !stale ? `<p class="notice warning">${e(block)}</p>` : ''}${stale ? `<p class="notice warning">规格或价格有变，请更新报价并重新确认。</p>` : ''}</div>
+  ${takebar(`<div class="amount"><span>${stale?'上次报价':'应付'}</span><b>${money(stale?draft.quotedTotal??total:total)}</b></div>${stale ? cmd('requote', '更新报价', 'primary') : requireIdentity()?cmd('identify',accessAction(),'primary'):cmd('submit-order', submitting ? '提交中…' : '确认兑换', 'primary', disabled(submitting || !!block))}`)}`;
 }
 function addresses(editId = null) {
   if (editId !== null) {
     const a = state.addresses.find((i) => i.id === editId) || {};
-    return `${header(a.id ? '编辑地址' : '新增地址', 'addresses')}<form class="pad" id="address-save" data-id="${e(a.id || '')}">${field('收货人', 'name', a.name, 'autocomplete="name" maxlength="30"')}${field('手机号', 'phone', a.phone, 'type="tel" inputmode="tel" pattern="[0-9]{11}" maxlength="11"')}${field('所在地区', 'region', a.region, 'placeholder="省 / 市 / 区县" maxlength="80"')}${field('详细地址', 'detail', a.detail, 'placeholder="街道、楼栋、门牌号" maxlength="160"')}<label class="field checkbox"><input name="isDefault" type="checkbox" ${a.isDefault || !state.addresses.length ? 'checked' : ''}>设为默认地址</label><button class="primary wide mt" type="submit">保存地址</button></form>`;
+    return `${header(a.id ? '编辑地址' : '新增地址', 'addresses')}<form class="pad" id="address-save" data-id="${e(a.id || '')}">${field('收货人', 'name', a.name, 'autocomplete="name" maxlength="30"')}${field('手机号', 'phone', a.phone, 'type="tel" inputmode="tel" pattern="[0-9]{11}" maxlength="11"')}${field('所在地区', 'region', a.region, 'placeholder="省 / 市 / 区县" maxlength="80"')}${field('详细地址', 'detail', a.detail, 'placeholder="街道、楼栋、门牌号" maxlength="160"')}<label class="field checkbox"><input name="isDefault" type="checkbox" ${a.isDefault || !state.addresses.length ? 'checked' : ''}>设为默认地址</label><button class="primary wide mt" type="submit">保存地址</button>${a.id?`<button type="button" data-cmd="address-delete" data-id="${e(a.id)}" class="danger-button wide mt">删除地址</button>`:''}</form>`;
   }
-  return `${header(addressContext ? '选择收货地址' : '收货地址', addressContext ? 'checkout' : 'me')}<div class="pad">${state.addresses.map((a) => `<div class="list-row"><button class="grow a-action" data-cmd="address-pick" data-id="${e(a.id)}">${a.isDefault ? '<span class="pill">默认</span> ' : ''}${addressText(a)}</button>${routeButton(`address/${a.id}`, ic('pencil', 17), 'icon-btn')}</div>`).join('') || empty('map-pin', '暂无收货地址', '新增一个收货地址用于实物配送。')}${routeButton('address/new', ic('plus', 16) + ' 新增地址', 'soft wide mt')}</div>`;
+  return `${header(addressContext ? '选择收货地址' : '收货地址', addressContext ? 'checkout' : 'me')}<div class="pad">${state.addresses.map((a) => `<div class="list-row"><button class="grow a-action" data-cmd="address-pick" data-id="${e(a.id)}">${a.isDefault ? '<span class="pill">默认</span> ' : ''}${addressText(a)}</button><button class="icon-btn" aria-label="编辑地址" data-to="address/${e(a.id)}">${ic('pencil', 17)}</button></div>`).join('') || empty('map-pin', '暂无收货地址', '新增一个收货地址用于实物配送。')}${routeButton('address/new', ic('plus', 16) + ' 新增地址', 'soft wide mt')}</div>`;
 }
 const orderAfters = (id) => state.aftersales.filter((a) => a.orderId === id);
 function available(o, i) {
@@ -316,7 +388,7 @@ function orderAction(o,detail=false){
   if(o.isSample)return '';
   const attrs=`data-id="${e(o.id)}"`;
   let action='';
-  if(o.status==='confirming') action=cmd('cancel-order','取消订单','line-button',attrs);
+  if(o.status==='confirming'&&o.fulfillment!=='platform')action=cmd('cancel-order','取消订单','line-button',attrs);
   if(o.status==='shipped'&&orderAfters(o.id).filter(activeAfter).every(canCloseOnReceipt))
     action=cmd('receive','确认收货',detail?'primary':'soft',attrs);
   return action&&detail?takebar(action):action;
@@ -330,8 +402,15 @@ function receiptNotice(o,afters){
   const deadline=due?(pending.length?'自动收货已暂停。':'预计于 '+date(due)+' 自动确认收货。'):'';
   return message||deadline?`<p class="notice">${e(message+deadline)}</p>`:'';
 }
+function amountLabel(o){
+  if(o.fulfillment==='platform'){
+    if(o.status==='confirming')return '待核对';
+    if(released(o))return '未扣除';
+  }
+  return o.status==='confirming'?'暂扣':released(o)?'已释放':'实付';
+}
 function orderCard(o){
-  const amount=o.status==='confirming'?'暂扣':released(o)?'已释放':'实付';
+  const amount=amountLabel(o);
   const latest=o.shipment?.events.at(-1);
   return `<article class="panel">
     <div class="status-row">${o.isSample?'<span class="example-label">示例</span>':''}<small class="minor">${e(date(o.createdAt))} ${o.source==='legacy'?'· 历史订单':''}</small><b class="status">${e(orderStatus[o.status])}</b></div>
@@ -347,8 +426,8 @@ function orderCard(o){
 }
 
 function orders() {
-  const filters=['全部','确认中','待发货','待收货','充值处理中','已完成','已退款','已取消','兑换失败','历史订单'];
-  const matches=o=>orderFilter==='全部'||(orderFilter==='历史订单'?o.source==='legacy':orderStatus[o.status]===orderFilter);
+  const filters=['全部','确认中','待发货','待收货',...(hasChannels?['充值处理中']:[]),'已完成','已退款','已取消','兑换失败'];
+  const matches=o=>o.source!=='legacy'&&(orderFilter==='全部'||orderStatus[o.status]===orderFilter);
   const orders=state.orders.filter(matches);
   const examples=state.orderExamples.filter(matches);
   const rows=showExamples?[...orders,...examples]:orders;
@@ -365,7 +444,7 @@ function tracking(id){
   return `${header(o.isSample?'物流详情 · 示例':'物流详情',afterOrigin()==='order'?'order/'+id:'orders')}
     <div class="heading-status">${ic('truck',28)}<div><h2>${e(carrier)}</h2><p>${e(customerText(events.at(-1)?.title))}</p></div></div>
     <section class="section">${kv('快递单号',e(waybill)+' '+cmd('copy-tracking','复制','tiny-action',`data-id="${e(id)}"`))}${kv('订单编号',e(o.id))}</section>
-    <section class="section"><div class="section-head"><h2>物流轨迹</h2>${o.isSample?'':cmd('refresh-tracking',ic('refresh-cw',15)+' 更新物流','tiny-action',`data-id="${e(id)}"`)}</div>
+    <section class="section"><div class="section-head"><h2>物流轨迹</h2>${o.isSample||o.fulfillment==='platform'?'':cmd('refresh-tracking',ic('refresh-cw',15)+' 更新物流','tiny-action',`data-id="${e(id)}"`)}</div>
     <p class="sub">更新于 ${e(date(updatedAt))}</p>${historyTimeline(events)}</section>`;
 }
 const historyTimeline = (events = []) =>
@@ -387,7 +466,7 @@ function orderDetail(id) {
   const getName = value => value==='redpacket'?'红包券码':value==='video'?'会员兑换码':'卡密';
   const codeName = getName(o.subtype);
   const rights = o.delivery?.entitlements || (o.delivery?.codes || [o.delivery?.code]).filter(Boolean).map(code=>({code,expiresAt:o.delivery.expiresAt,rulesText:o.items[0]?.rulesText,name:o.items[0]?.name}));
-  return `${header(o.isSample?'订单详情 · 示例':'订单详情', afterOrigin()==='my-coupons'?'my-coupons':'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.isSample ? '只读示例，不影响免疫豆余额' : o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
+  return `${header(o.isSample?'订单详情 · 示例':'订单详情', o.source==='legacy'?'legacy-orders':hasMarketing&&afterOrigin()==='my-coupons'?'my-coupons':'orders')}<div class="heading-status">${ic(o.status === 'shipped' ? 'truck' : o.status === 'completed' ? 'circle-check' : 'package', 28)}<div><h2>${e(o.kind === 'recharge' ? deliveryStatus : orderStatus[o.status] || o.status)}</h2><p>${e(o.isSample ? '只读示例，不影响免疫豆余额' : o.source === 'legacy' ? '历史兑换订单' : '专家说商城兑换订单')}</p></div></div>
   ${receiptNotice(o,afters)}
   ${o.shipment?`<section class="section"><div class="section-head"><h2>物流信息</h2>${routeButton('tracking/'+id+'?from=order','查看物流 '+ic('chevron-right',14),'tiny-action')}</div><p class="sub">${e(customerText(o.shipment.events.at(-1)?.title))}</p>${kv('承运商',e(o.shipment.carrier))}${kv('运单号',e(o.shipment.tracking))}</section>`:''}
   ${o.address ? `<section class="section"><h2>收货信息</h2><div class="mt">${addressText(o.address)}</div></section>` : ''}
@@ -402,7 +481,7 @@ function orderDetail(id) {
     ${kv('优惠后合计',money(o.total))}
     ${!released(o)?'<p class="sub mt">兑换成功后，退款不返还秒杀资格或优惠券。</p>':''}
   </section>`:''}
-  <section class="section"><h2>订单信息</h2>${kv('订单编号', e(o.id))}${kv('兑换时间', e(date(o.createdAt)))}${kv(o.status==='confirming'?'暂扣免疫豆':released(o)?'已释放免疫豆':'实付免疫豆', money(o.total))}${kv('已退免疫豆', money(o.refunded))}</section><section class="section"><h2>订单进度</h2>${historyTimeline(o.timeline)}</section>
+  <section class="section"><h2>订单信息</h2>${kv('订单编号', e(o.id))}${kv('兑换时间', e(date(o.createdAt)))}${kv(amountLabel(o)+'免疫豆', money(o.total))}${kv('已退免疫豆', money(o.refunded))}</section><section class="section"><h2>订单进度</h2>${historyTimeline(o.timeline)}</section>
   ${orderAction(o,true)}`;
 }
 function applyAfter(id, idx) {
@@ -417,7 +496,7 @@ function applyAfter(id, idx) {
 }
 function afterList() {
   return `${header('我的售后', afterOrigin() === 'me' ? 'me' : 'orders')}<div class="panels">${
-    state.aftersales
+    state.aftersales.filter(a=>byOrder(a.orderId)?.source!=='legacy')
       .map(
         (a) =>
           `<article class="panel"><div class="row"><span class="minor">${e(a.id)}</span><strong class="status">${e(afterLabel(a))}</strong></div>${(
@@ -451,7 +530,9 @@ function result(id) {
   if (!o) return missing();
   if(o.status==='confirming'||released(o)){
     const held=o.status==='confirming';
-    const message=held?'暂扣 '+money(o.total)+'，正在核对原单。无需重复兑换。':orderStatus[o.status]+'，已释放 '+money(o.total)+'。';
+    const message=o.fulfillment==='platform'
+      ?held?'正在核对 '+money(o.total)+' 的扣豆结果，请勿重复兑换。':orderStatus[o.status]+'，未扣除免疫豆。'
+      :held?'暂扣 '+money(o.total)+'，正在核对原单。无需重复兑换。':orderStatus[o.status]+'，已释放 '+money(o.total)+'。';
     return `${header('兑换结果','orders')}<div class="result-page"><div class="result-icon">${ic(held?'clock':'rotate-ccw',31)}</div><h1>${held?'兑换确认中':orderStatus[o.status]}</h1><p>${message}<br>可用余额 ${money(state.balance)}</p>${routeButton('order/'+id,'查看订单','primary wide')}${routeButton('home','继续逛商城','line-button mt wide')}</div>`;
   }
   return `${header('兑换结果', 'orders')}<div class="result-page"><div class="result-icon">${ic('check', 31)}</div><h1>兑换成功</h1><p>已扣除 ${money(o.total)}，余额 ${money(state.balance)}。<br>${o.kind === 'physical' ? '可在订单中跟踪发货和物流进度。' : o.kind === 'card' ? '卡券已发放，可在订单详情查看。' : '充值已受理，可在订单详情查看进度。'}</p>${routeButton(`order/${id}`, '查看订单', 'primary wide')}${routeButton('home', '继续逛商城', 'line-button mt wide')}</div>`;
@@ -476,10 +557,15 @@ function render() {
   if (!state) return;
   const [view, id, n] = route();
   const views = {
+    beans:beanCenter,
+    'legacy-orders':()=>legacyCenter(true),
+    legacy:()=>legacyCenter(hasChannels),
     home:()=>browse.home(),
-    flash:()=>header('限时秒杀')+flashPage(state),
-    coupons:()=>header('领券中心',afterOrigin()||'home')+couponCenter(state),
-    'my-coupons':()=>header('我的优惠券',afterOrigin()==='coupons'?'coupons':'me')+couponBook(state,ticketTab),
+    ...(hasMarketing?{
+      flash:()=>header('限时秒杀')+flashPage(state),
+      coupons:()=>header('领券中心',afterOrigin()||'home')+couponCenter(state),
+      'my-coupons':()=>header('我的优惠券',afterOrigin()==='coupons'?'coupons':'me')+couponBook(state,ticketTab),
+    }:{}),
     search:()=>browse.search(),
     categories:()=>browse.categoryPage(),
     group:()=>browse.groupPage(id),
@@ -499,7 +585,11 @@ function render() {
     result: () => result(id),
   };
   const tabsOffset=app.querySelector('.order-tabs')?.scrollLeft;
-  app.innerHTML = (views[view] || missing)();
+  if(guest()&&['wallet','orders','order','result','afters','apply','after','addresses','address','tracking','my-coupons','coupons'].includes(view)){
+    app.innerHTML=header('我的账户','beans')+identityAction();
+    return;
+  }
+  app.innerHTML = Object.hasOwn(views,view)?views[view]():missing();
   if (view==='orders') {
     const tabs=app.querySelector('.order-tabs');
     if(tabsOffset!=null) tabs.scrollLeft=tabsOffset;
@@ -510,10 +600,17 @@ function render() {
 }
 function update(next) {
   if (!next?.products) return;
+  const identityChanged=state&&state.identity!==next.identity;
   state = next;
   if (!initializedPicks) {
     picked = new Set(next.cart.map((i) => lineKey(i)));
     initializedPicks = true;
+  }
+  if(identityChanged){
+    browse.navigationChanged();
+    cardVisible='';
+    render();
+    return;
   }
   // Keep a partially entered address or return waybill intact when another device updates an order.
   if (['address', 'apply'].includes(route()[0]) && app.querySelector('form')) return;
@@ -531,7 +628,7 @@ function update(next) {
 }
 let previousRoute = route().join('/');
 const scrollPositions = new Map();
-window.setInterval(updateClocks,1000);
+if(hasMarketing)window.setInterval(updateClocks,1000);
 window.addEventListener('hashchange', () => {
   scrollPositions.set(previousRoute, window.scrollY);
   const [v] = route();
@@ -548,11 +645,11 @@ window.addEventListener('hashchange', () => {
     ['home','search','categories','group','cart','orders','me'].includes(v) ? scrollPositions.get(previousRoute) || 0 : 0,
   );
 });
-function ask(title, detail, action) {
+function ask(title, detail, action, destructive=false) {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'confirm-dialog';
-    dlg.innerHTML = `<h2>${e(title)}</h2><p class="sub mt">${e(detail)}</p><div class="actions"><button class="line-button" data-answer="0">返回</button><button class="primary" data-answer="1">${e(action)}</button></div>`;
+    dlg.innerHTML = `<h2>${e(title)}</h2><p class="sub mt">${e(detail)}</p><div class="actions"><button class="line-button" data-answer="0">返回</button><button class="${destructive?'danger-button':'primary'}" data-answer="1">${e(action)}</button></div>`;
     document.body.append(dlg);
     dlg.showModal();
     const finish = (v) => {
@@ -597,6 +694,38 @@ app.addEventListener('click', async (ev) => {
     return;
   }
   const { cmd: action, id, v, step, filter } = el.dataset;
+  if(!hasMarketing&&['ticket-tab','claim','choose-coupon'].includes(action))return;
+  if(!hasChannels&&['card-toggle','card-copy','refresh-tracking'].includes(action))return;
+  if(action==='identify'||action==='identity-mode'){
+    await guarded(async()=>{
+      const identity=action==='identify'?(guest()?'unverified':'verified'):id;
+      await act('identity.set',{identity});
+      notice(identity==='guest'?'已切换为未登录':identity==='verified'?'已通过认证':'已登录，请完成认证后兑换');
+    });
+    return;
+  }
+  if(action==='legacy-buy'&&!hasChannels){
+    await guarded(async()=>{
+      if(!(await ask('确认兑换体验礼？','本次从共用账户扣除 500 免疫豆，仅作用于演示账户。','确认兑换')))return;
+      await act('legacy.exchange',{requestId:uid()});
+      notice('已兑换，扣除 500 免疫豆');
+      nav('legacy-orders');
+    });
+    return;
+  }
+  if(action==='address-delete'){
+    await guarded(async()=>{
+      if(!(await ask('确认删除收货地址？','已生成的订单仍使用原收货地址。','删除地址',true)))return;
+      await act('address.delete',{id});
+      if(draft?.addressId===id){
+        draft.addressId=state.addresses.find(a=>a.isDefault)?.id||'';
+        storeDraft();
+      }
+      notice('收货地址已删除');
+      nav('addresses');
+    });
+    return;
+  }
   if (action === 'back') {
     nav(el.dataset.fallback || 'home');
     return;
@@ -663,7 +792,7 @@ app.addEventListener('click', async (ev) => {
     return;
   }
   if(action==='refresh-tracking'){
-    if(byOrder(id)?.fulfillment!=='maige')return notice('暂无新物流信息');
+    if(byOrder(id)?.fulfillment==='platform')return notice('暂无新物流信息');
     await guarded(async()=>{
       const result=await act('channel.refresh',{orderId:id});
       notice(result.changed?'物流已更新':'暂无新物流信息');
@@ -715,16 +844,16 @@ app.addEventListener('click', async (ev) => {
       });
       if (action === 'remove') picked.delete(el.dataset.sku || JSON.stringify([id,v]));
     } else if (action === 'submit-order') {
-      if (!draft) return;
+      if (!draft||requireIdentity()) return;
       const {stale,invalid,quote}=currentOffer();
       if(stale||invalid||quote.error){
         render();
-        return notice(quote.error||'活动、库存或报价有变，请重新确认');
+        return notice(quote.error||'库存或报价有变，请重新确认');
       }
-      const regular=quote.items.filter(item=>{
+      const regular=hasMarketing?quote.items.filter(item=>{
         const p=byId(item.productId),offer=flashQuote(state,p,buyingSku(p,item));
         return offer?.active&&offer.reason;
-      });
+      }):[];
       if(regular.length){
         const names=regular.map(i=>byId(i.productId).name+'（'+buyingSku(byId(i.productId),i).variant+'）').join('、');
         if(!(await ask('按普通价兑换？',names+' 暂不享受秒杀优惠。本单实付 '+money(quote.total)+'。','确认兑换')))return;
@@ -736,6 +865,7 @@ app.addEventListener('click', async (ev) => {
         notice('请填写有效手机号并勾选确认');
         return;
       }
+      submitting=true;
       el.disabled = true;
       el.textContent = '正在确认…';
       try {
@@ -752,6 +882,8 @@ app.addEventListener('click', async (ev) => {
         storeDraft();
         nav(`result/${created.id}`);
       } finally {
+        submitting=false;
+        if(!el.isConnected&&route()[0]==='checkout')render();
         el.disabled = false;
         el.textContent = '确认兑换';
       }

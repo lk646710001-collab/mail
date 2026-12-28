@@ -1,5 +1,5 @@
-import { esc, icon } from './shared.js?v=3.4.0';
-import { skuQuote } from './catalog.js?v=3.4.0';
+import { esc, icon } from './shared.js?v=4.0.0';
+import { skuQuote } from './catalog.js?v=4.0.0';
 
 const money=n=>'¥'+n.toFixed(2);
 const options=(items,current)=>items.map(([key,name])=>
@@ -8,9 +8,9 @@ const numeric=(name,label,value,min,max,step=1,extra='')=>
   `<input type="number" name="${name}" aria-label="${label}" value="${esc(value??'')}" min="${min}" max="${max}" step="${step}" ${extra}>`;
 const rowTemplate=()=>({variant:'',stock:0,minQty:1,onSale:false});
 
-export function codePair(type,platform,channel,local=false){
+export function codePair(type,platform,channel,local=false,provider='渠道'){
   const code=(label,value)=>`<span>${label} ${type} <code>${esc(value)}</code></span>`;
-  return `<div class="pe-codes">${code('平台',platform||'保存后生成')}${local?'':code('迈戈',channel||'未匹配')}</div>`;
+  return `<div class="pe-codes">${code('平台',platform||'保存后生成')}${local?'':code(esc(provider),channel||'未匹配')}</div>`;
 }
 
 export async function readImage(file,limit=900){
@@ -28,6 +28,7 @@ export async function readImage(file,limit=900){
 
 export function productEditor({p,state,layer,open,footer,skuId}){
   const local=!p||p.productSource==='platform';
+  const provider=state.providers?.find(row=>row.id===p?.providerId)?.name||'迈戈';
   const choices=kind=>state.dictionary[kind].filter(row=>row.enabled||row.id===p?.[kind+'Id']);
   const categories=choices('category').filter(c=>!local||c.id!=='virtual');
   const types=choices('productType').filter(t=>t.subtype===(p?.subtype||'physical'));
@@ -53,14 +54,14 @@ export function productEditor({p,state,layer,open,footer,skuId}){
       <div class="pe-quote"><span>售价 / 免疫豆</span><output></output></div>
       <div class="pe-switch"><label><input type="checkbox" name="onSale" ${sk.onSale?'checked':''}>上架</label>
         ${local?`<button type="button" class="link" data-remove ${locked?'disabled title="已有订单，请下架保留"':''}>移除</button>`:''}</div>
-      ${codePair('SKU',sk.platformSkuId,sk.channelSkuId,local)}
+      ${codePair('SKU',sk.platformSkuId,sk.channelSkuId,local,provider)}
       <small class="pe-reason c-warn" hidden></small>
     </div>`;
   };
   const skus=p?.skus||[{...rowTemplate(),variant:'默认规格'}];
   open(p?'编辑商品':'新增自营商品',`<form class="pe" data-cform="product">
-    <div class="pe-title"><h3>基本信息</h3><span>${icon('truck',15)} ${local?'平台自营 · 平台发货':'迈戈选品 · 迈戈履约'}</span></div>
-    ${codePair('SPU',p?.platformSpuId,p?.channelSpuId,local)}
+    <div class="pe-title"><h3>基本信息</h3><span>${icon('truck',15)} ${local?'平台自营 · 平台发货':esc(provider)+'选品 · '+esc(provider)+'履约'}</span></div>
+    ${codePair('SPU',p?.platformSpuId,p?.channelSpuId,local,provider)}
     <div class="pe-basic">
       <div class="pe-cover">
         <img alt="商品主图" src="${esc(image)}">

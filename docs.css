@@ -10,6 +10,45 @@
 .reader article h3[id]{scroll-margin-top:16px}
 .reader article #docmeta a,.reader #chapters a{color:#087749;text-decoration:underline;text-decoration-color:#91c5ac;text-underline-offset:3px}
 .reader article #docmeta a:hover,.reader #chapters a:hover{text-decoration-color:currentColor}
+.reader-tabs select{max-width:185px;padding:6px 8px;background:#fff;color:var(--ink);font:inherit;border:1px solid #c5d7ce;border-radius:6px;cursor:pointer}
+.reader-tabs .source-download{display:flex;align-items:center;gap:6px}
+.reader #docmeta{display:flex;gap:10px 20px;flex-wrap:wrap;margin-top:12px;font-size:13px}
+.reader #contents a{display:flex;gap:9px}
+.reader #contents span{font-variant-numeric:tabular-nums;font-size:12px;opacity:.75}
+.reader article h2{scroll-margin-top:16px}
+.reader .table-scroll{margin:12px 0}
+.reader article h1{line-height:1.45;display:flex;flex-wrap:wrap;column-gap:.3em}
+.reader article h1 span+span::before{content:'· ';color:#8eafa0}
+@media(max-width:420px){
+  .reader article h1{font-size:21px}
+  .reader article h1 span+span{width:100%;font-weight:500;font-size:15px;color:#56665e}
+  .reader article h1 span+span::before{content:none}
+}
+.reader article h2,.reader article h3{line-height:1.5}
+.reader .state-transitions td:first-child{font-weight:550}
+@media(min-width:651px){
+  .reader .state-transitions td:first-child{min-width:7.8em}
+  #tasks ~ .table-scroll td:nth-child(2){white-space:nowrap}
+  #tasks ~ .table-scroll td:first-child{min-width:4em}
+}
+@media(max-width:650px){
+  .reader-tabs{flex-wrap:wrap;gap:4px 12px}
+  .reader-tabs select{max-width:156px;font-size:12px}
+  .reader #docmeta{gap:8px 14px}
+  .reader .sequence-figure{margin-inline:0;padding:7px}
+  .sequence-figure figcaption{line-height:1.4}
+  .reader #contents a{gap:5px}
+}
+@media(max-width:430px){.reader-tabs .source-download{font-size:0;gap:0;padding:9px 4px}}
+@media(max-width:352px){.reader-tabs select{width:145px;padding-inline:2px}.reader-tabs{gap:4px 6px}.reader-tabs a{font-size:12px}}
+@media print{
+  .site-header,.reader-tabs,.reader aside,.reader #docmeta,.sequence-figure button{display:none}
+  .reader,.reader-layout{display:block;width:auto;margin:0}
+  .reader article{border:0;padding:0}
+  .reader h2,.reader h3{break-after:avoid}
+  .reader tr,.reader .sequence-figure{break-inside:avoid}
+  .reader .table-scroll{overflow:visible}
+}
 @media(min-width:651px){#s14-1 + p + .table-scroll th:first-child{min-width:6.5em}}
 @media(max-width:650px){
   .reader table.state-transitions{min-width:0;display:block}

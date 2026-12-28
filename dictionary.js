@@ -31,7 +31,7 @@ export function references(s,kind,id) {
     if(groups.length)reasons.push(groups.length+' 个分组');
     if(s.settings.categoryRules[id])reasons.push('类目定价');
   }
-  if([...maigeMap[kind].values()].includes(id))reasons.push('迈戈映射');
+  if(s.edition!=='v1'&&[...maigeMap[kind].values()].includes(id))reasons.push('迈戈映射');
   return reasons;
 }
 

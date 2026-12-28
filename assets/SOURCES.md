@@ -10,3 +10,4 @@
 | merch.webp | 随行杯组合的陈列特写 | 900 × 740 |
 | flask-white.webp、flask-blue.webp、flask-gray.webp | 云雾白、松石蓝与烟灰色规格图 | 各 600 × 600 |
 | redpacket.webp | 红包券专区的模拟红包封面 | 600 × 600 |
+| ip-bag.webp、ip-note.webp | 本地 Canvas 绘制的品牌帆布袋、笔记本示意图 | 各 600 × 600 |

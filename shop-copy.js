@@ -1,6 +1,7 @@
 // Older snapshots also contain internal fulfillment messages. Translate them only on H5.
 export function customerText(text) {
   return String(text ?? '')
+    .replace(/星选(?:供应链|商城)?/g,'迈戈')
     .replace('平台自营与迈戈商品请分开结算','不同包裹请分开结算')
     .replace('迈戈规格未匹配，请核对渠道商品','商品规格已变化，请重新选择')
     .replace('平台自营仓待发货','等待发货')

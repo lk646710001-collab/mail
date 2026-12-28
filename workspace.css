@@ -1,3 +1,22 @@
+.edition-bar,#editions,#editions a,#share{display:flex;align-items:center}
+.edition-bar{border-bottom:1px solid #d9e2df;margin-bottom:19px;justify-content:space-between;gap:12px}
+#editions{gap:28px}
+#editions a{position:relative;gap:8px;color:#53635e;padding:4px 0 15px;font-weight:550}
+#editions a:hover,#editions a[aria-current]{color:#00784e}
+#editions a[aria-current]:after{content:"";position:absolute;background:#00a36a;bottom:-1px;left:0;right:0;height:3px}
+#editions b{padding:3px 6px;background:#e5ebe9;font-size:12px;border-radius:5px;line-height:16px}
+#editions [aria-current] b{color:#fff;background:#008556}
+#share{background:none;border:none;padding:2px 0 12px;color:#00784e;font-size:13px;gap:6px}
+#share svg{width:16px;height:16px}
+@media(max-width:660px){
+  .edition-bar{position:relative}
+  #share{position:absolute;bottom:calc(100% + 40px);right:0;padding:0}
+  #today{display:none}
+  #editions{gap:0;justify-content:space-between;width:100%}
+  #editions a{font-size:12px;gap:4px}
+  #editions b{padding:2px 4px;font-size:11px}
+}
+@media(max-width:370px){#editions a{flex-direction:column}}
 :root{font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#162724;background:#f5f7f8;font-synthesis:none;--brand:#00c879;--ink:#152824;--muted:#65736f;--line:#e2e8e5;--green:#00794d}
 *{box-sizing:border-box}
 body{margin:0;font-size:14px}a{color:inherit;text-decoration:none}button{font:inherit;color:inherit;cursor:pointer}a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #00a475;outline-offset:3px}svg{flex:none;vertical-align:middle}

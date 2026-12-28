@@ -1,4 +1,4 @@
-import { activeAfter } from './fulfillment.js?v=3.4.0';
+import { activeAfter } from './fulfillment.js?v=4.0.0';
 
 export function flashStatus(a,now=Date.now()){
   if(!a.published)return '草稿';

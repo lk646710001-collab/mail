@@ -1,5 +1,6 @@
-import {buildOffers,upgradeCatalog,updateSummaries,productCodes} from './catalog.js?v=3.4.0';
-import {demoUid} from './fulfillment.js?v=3.4.0';
+import {buildOffers,upgradeCatalog,updateSummaries,productCodes} from './catalog.js?v=4.0.0';
+import {demoUid} from './fulfillment.js?v=4.0.0';
+import {selfSeed,initEdition} from './edition-seed.js?v=4.0.0';
 
 const catalog = [
   ['flask', '轻量随行保温杯', '500 mL · 双层真空锁温', '居家生活', 'physical', 1280, 136, 326, ['鼠尾草绿 · 500 mL', '云雾白 · 500 mL'], '轻盈的不锈钢杯身搭配旋拧密封杯盖，适合通勤、阅读和短途出行。'],
@@ -28,12 +29,28 @@ export const channelOfferPool = buildOffers([
   variants,description,stock,image:'/mail/assets/'+imageId+'.webp'
 })));
 
+// A second physical supplier uses its own identifiers, stock and settlement prices.
+for(const base of ['backpack','mug','lamp','flask','headphones']){
+  const p=structuredClone(channelOfferPool.find(row=>row.id===base));
+  p.providerId='partner';
+  p.source='星选';
+  p.id=p.productId='partner-'+base;
+  p.channelSpuId=p.offerId='XS-'+base.toUpperCase();
+  p.skus.forEach((sk,index)=>{
+    sk.id=sk.skuId=sk.channelSkuId=p.offerId+'-'+(index+1);
+    sk.stock=25+index;
+    sk.basePrice+=2;
+  });
+  channelOfferPool.push(p);
+}
+
+const demoAddress=()=>({id:'address-demo',name:'林晓',phone:'13800000018',region:'上海市 上海市 浦东新区',detail:'锦绣路 88 号 2 栋 801 室',isDefault:true});
 export function createLegacySeed(now = Date.now()) {
   const products = catalog.map(([id, name, subtitle, category, kind, price, stock, redeemed, variants, description], index) => ({
     id, name, subtitle, category, kind, price, stock, redeemed, variants, description,
     image: '/mail/assets/' + id + '.webp', sort: (index + 1) * 10, basePrice: price / 20, onSale: true, source: '迈戈商城',offerId:channelOfferId(id)
   }));
-  const address = { id: 'address-demo', name: '林晓', phone: '13800000018', region: '上海市 上海市 浦东新区', detail: '锦绣路 88 号 2 栋 801 室', isDefault: true };
+  const address=demoAddress();
   const day = 86400000;
   const date = days => new Date(now - days * day).toISOString();
   const sampleOrders = [
@@ -74,7 +91,7 @@ export function createLegacySeed(now = Date.now()) {
 }
 
 // Keep previews out of the persisted order book and the fulfillment queue.
-export function orderExamples({demoStartedAt, uid}) {
+export function orderExamples({demoStartedAt, uid,edition,products}) {
   const cases = [
     ['confirming', 'maige', 'flask', 1],
     ['pending_ship', 'platform', 'mug', 12],
@@ -85,18 +102,22 @@ export function orderExamples({demoStartedAt, uid}) {
     ['failed', 'maige', 'headphones', 120],
     ['cancelled', 'maige', 'flask', 144],
   ];
-  return cases.map(([status, fulfillment, productId, hours], index) => {
-    const [, name,,, kind, total,,, variants] = catalog.find(row => row[0] === productId);
+  return cases.filter(([status])=>edition!=='v1'||status!=='processing').map(([status, fulfillment, productId, hours], index) => {
+    const local=edition==='v1';
+    if(local)fulfillment='platform';
+    const preview=local?products[index%products.length]:null;
+    const [, name,,, kind, total,,, variants] = preview?[null,preview.name,null,null,'physical',preview.price,null,null,[preview.skus[0].variant]]:catalog.find(row => row[0] === productId);
     const date = (minutes=0) => new Date(demoStartedAt - hours*3600000 + minutes*60000).toISOString();
     const createdAt = date(), serial = '0' + (index+1);
-    const payment = status==='confirming'?'held':['cancelled','failed'].includes(status)?'released':'paid';
+    const payment = status==='confirming'?(local?'checking':'held'):['cancelled','failed'].includes(status)?'released':'paid';
     const channel = fulfillment==='maige', refunded = status==='refunded';
     const subtype = kind==='recharge'?'topup':'physical';
     const item = {productId:'EXAMPLE-'+productId, skuId:'EXAMPLE-SKU-'+serial, name,
-      image:'/mail/assets/'+productId+'.webp', variant:variants[0], subtype, qty:1, refundedQty:refunded?1:0,
+      image:preview?.image||'/mail/assets/'+productId+'.webp', variant:variants[0], subtype, qty:1, refundedQty:refunded?1:0,
       productSource:channel?'channel':'platform', price:total, basePrice:total/20, salePrice:total/20,
       ratio:20, rule:{mode:'percent',value:0}};
     const timeline = [{time:createdAt, title:payment==='paid'?'兑换成功，免疫豆已扣除':'已暂扣免疫豆，正在确认订单'}];
+    if(local&&payment!=='paid')timeline[0].title='已提交订单，正在核对扣豆结果';
     const step = (minutes,title) => ({time:date(minutes),title});
     let shipment = null;
     if (status==='shipped' || status==='completed') {
@@ -108,9 +129,9 @@ export function orderExamples({demoStartedAt, uid}) {
     }
     if (status==='processing') timeline.push(step(1,'充值已受理，等待到账'));
     if (refunded) timeline.push(step(20,'已提交整单退款申请'), step(45,'退款成功，免疫豆已退回'));
-    if (status==='failed') timeline.push(step(2,'兑换失败，已释放暂扣的免疫豆'));
-    if (status==='cancelled') timeline.push(step(1,'用户申请取消兑换'),step(2,'订单已取消，已释放暂扣的免疫豆和库存'));
-    const marketing=status==='completed'?{couponId:'TK-SAMPLE-01',couponName:'全场满减券',couponDiscount:200}:
+    if (status==='failed') timeline.push(step(2,local?'未扣除免疫豆，库存已释放':'兑换失败，已释放暂扣的免疫豆'));
+    if (status==='cancelled') timeline.push(step(1,'用户申请取消兑换'),step(2,local?'订单已取消，库存已释放':'订单已取消，已释放暂扣的免疫豆和库存'));
+    const marketing=edition!=='v3'?{}:status==='completed'?{couponId:'TK-SAMPLE-01',couponName:'全场满减券',couponDiscount:200}:
       status==='confirming'?{flashDiscount:400}:{};
     const paid=total-(marketing.flashDiscount||0)-(marketing.couponDiscount||0);
     Object.assign(item,{paid,originalPrice:total,price:total-(marketing.flashDiscount||0),couponDiscount:marketing.couponDiscount||0});
@@ -123,8 +144,8 @@ export function orderExamples({demoStartedAt, uid}) {
   });
 }
 
-export function createSeed(now = Date.now()) {
-  const s=upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true,now});
+export function createSeed(now = Date.now(),edition='v3') {
+  const s=edition==='v1'?selfSeed(now,demoAddress()):upgradeCatalog(createLegacySeed(now),channelOfferPool,{fresh:true,now});
   s.demoStartedAt=now;
   const image='/mail/assets/mug.webp',name='专家说纪念杯',variant='奶油白 · 350 mL';
   const p={id:'SP-DEMO-MUG',productSource:'platform',source:'平台自营',brand:'专家说',
@@ -164,5 +185,5 @@ export function createSeed(now = Date.now()) {
     balance-=row.delta;
   }
   s.orders.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-  return s;
+  return initEdition(s,edition,channelOfferPool,{fresh:true});
 }

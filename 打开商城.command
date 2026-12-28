@@ -13,6 +13,8 @@ HOST, PORT = '127.0.0.1', 52362
 URL = f'http://{HOST}:{PORT}/mail/'
 PROJECT = sha256(str(ROOT).encode()).hexdigest()
 SESSION = 'expert-mail-52362'
+DOCS = {ROOT / 'plan.md'} | {ROOT / f'plan-v{v}-{kind}.md'
+                              for v in (1, 2, 3) for kind in ('product', 'technical')}
 
 
 class Preview(SimpleHTTPRequestHandler):
@@ -29,7 +31,7 @@ class Preview(SimpleHTTPRequestHandler):
         file = Path(self.translate_path(self.path)).resolve()
         if (ROOT not in file.parents or not file.is_file()
                 or any(part.startswith('.') for part in file.relative_to(ROOT).parts)
-                or file.suffix not in {'.html', '.css', '.js', '.webp'} and file != ROOT / 'plan.md'):
+                or file.suffix not in {'.html', '.css', '.js', '.webp'} and file not in DOCS):
             return self.send_error(404)
         return super().send_head()
 

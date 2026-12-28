@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
   <title>商城工作台 · 听听专家说</title>
-  <link rel="stylesheet" href="/mail/workspace.css?v=3.4.0">
+  <link rel="stylesheet" href="/mail/workspace.css?v=4.0.0">
 </head>
 <body>
   <header class="site-header"><div class="header-inner">
@@ -16,7 +16,8 @@
     <div class="environment"><i></i><span id="environment-label">本地演示</span></div><span class="account-mark" title="演示运营账号">运</span>
   </div></header>
   <main class="workspace">
-    <div class="page-heading"><div><h1>商城工作台</h1><p>听听专家说免疫豆商城 · v3.4</p></div><time id="today"></time></div>
+    <div class="page-heading"><div><h1>商城工作台</h1><p id="edition-caption"></p></div><time id="today"></time></div>
+    <div class="edition-bar"><nav id="editions" aria-label="商城版本"></nav><button id="share" type="button"><span data-icon="link"></span><span aria-live="polite">复制本期链接</span></button></div>
     <section aria-label="商城概况" class="metrics" id="metrics"></section>
     <section class="lane"><div class="section-heading"><h2>应用入口</h2><button class="phone-access" id="mobile-access"><span data-icon="smartphone"></span>手机访问</button></div>
       <div class="app-grid">
@@ -30,10 +31,7 @@
         </a>
       </div>
     </section>
-    <nav class="campaign-links" aria-label="活动营销">
-      <div><strong>移动端</strong><a href="/mail/shop.html#flash">限时秒杀</a><a href="/mail/shop.html#coupons">领券中心</a><a href="/mail/shop.html#my-coupons">我的优惠券</a></div>
-      <div><strong>运营端</strong><a href="/mail/admin.html#flash">秒杀活动</a><a href="/mail/admin.html#coupons">优惠券管理</a></div>
-    </nav>
+    <nav class="campaign-links" aria-label="本期快捷入口"></nav>
     <div class="lower-grid">
       <section class="activity-column"><div class="section-heading"><h2>最近动态</h2><div class="filters" aria-label="动态筛选"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="orders" aria-pressed="false">订单</button><button data-filter="aftersales" aria-pressed="false">售后</button></div></div>
         <div class="feed" id="feed" aria-live="polite">正在同步…</div>
@@ -41,7 +39,8 @@
       <section><div class="section-heading"><h2>项目方案</h2></div>
         <div class="documents">
           <a href="/mail/docs.html?view=product"><span class="doc-icon teal" data-icon="book-open"></span><span><strong>产品设计方案</strong><small>业务流程、产品规则与验收</small></span><span class="go" data-icon="arrow-up-right"></span></a>
-          <a href="/mail/docs.html?view=technical"><span class="doc-icon violet" data-icon="network"></span><span><strong>技术设计方案</strong><small>系统架构、接口与渠道扩展</small></span><span class="go" data-icon="arrow-up-right"></span></a>
+          <a href="/mail/docs.html?view=technical"><span class="doc-icon violet" data-icon="network"></span><span><strong>技术设计方案</strong><small>系统架构、接口与交易时序</small></span><span class="go" data-icon="arrow-up-right"></span></a>
+          <a id="handoff" href="/mail/docs.html?view=technical#tasks"><span class="doc-icon mint" data-icon="clipboard-check"></span><span><strong>研发任务清单</strong><small>任务分工、依赖与联调顺序</small></span><span class="go" data-icon="arrow-up-right"></span></a>
         </div>
       </section>
     </div>
@@ -52,6 +51,6 @@
     <div id="network-info" aria-live="polite"></div>
     <a id="open-shop" href="/mail/shop.html">在本机打开 H5 商城 →</a>
   </dialog>
-  <script type="module" src="/mail/workspace.js?v=3.4.0"></script>
+  <script type="module" src="/mail/workspace.js?v=4.0.0"></script>
 </body>
 </html>

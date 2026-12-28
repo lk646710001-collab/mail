@@ -1,4 +1,4 @@
-import { batchStatus, flashStatus } from './marketing.js?v=3.4.0';
+import { batchStatus, flashStatus } from './marketing.js?v=4.0.0';
 
 const positive=(v,min=1)=>Number.isSafeInteger(v)&&v>=min&&v<=10000000;
 function ensure(ok,message){if(!ok)throw new Error(message);}

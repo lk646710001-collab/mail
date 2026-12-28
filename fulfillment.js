@@ -1,4 +1,5 @@
 // This static demo has one wallet. The production UID comes from the authenticated session.
+import {provider} from './providers.js?v=4.0.0';
 export const demoUid='100086';
 export const activeAfter = a => !['cancelled','closed','refunded','rejected'].includes(a.status);
 export const canCloseOnReceipt = a => ['requested','awaiting_return'].includes(a.status)
@@ -49,7 +50,7 @@ export function migrateFulfillment(s){
   for(const r of s.aftersales){
     const o=orders.get(r.orderId);
     r.uid ||= o?.uid||s.uid;
-    if(o?.fulfillment==='maige')r.channelAfterId ||= 'MG-AS-'+r.id;
+    if(provider(o?.fulfillment))r.channelAfterId ||= provider(o.fulfillment).afterId(r);
   }
   for(const l of s.ledger){
     const o=orders.get(l.orderId);
@@ -67,10 +68,13 @@ export function nextChannelEvent(s,now=Date.now()){
   const add=(origin,seconds,action)=>pending.push({at:Date.parse(origin)+seconds*1000,action});
   for(const r of s.aftersales){
     if(!r.channelAfterId||r.refundIssue)continue;
+    const resolver=provider(s.orders.find(o=>o.id===r.orderId)?.fulfillment);
+    if(!resolver)continue;
+    const name=resolver.info.name;
     const base={afterId:r.id,channelAfterId:r.channelAfterId};
-    if(r.status==='requested')add(r.updatedAt,5,{...base,type:'after.channelApprove',note:r.requiresReturn?'迈戈已同意退货，请按地址寄回':'迈戈已同意取消订单'});
+    if(r.status==='requested')add(r.updatedAt,5,{...base,type:'after.channelApprove',note:name+(r.requiresReturn?'已同意退货，请按地址寄回':'已同意取消订单')});
     if(['approved','returned'].includes(r.status))add(r.updatedAt,6,{...base,type:'after.channelRefund',
-      refundId:'MG-RF-'+r.id,amount:r.amount,note:r.requiresReturn?'迈戈已签收退件并确认退款':'迈戈已完成退款'});
+      refundId:resolver.refundId(r),amount:r.amount,note:name+(r.requiresReturn?'已签收退件并确认退款':'已完成退款')});
   }
   for(const o of s.orders){
     if(o.fulfillment==='platform'&&o.status==='shipped'){
@@ -78,7 +82,7 @@ export function nextChannelEvent(s,now=Date.now()){
       if(due&&!s.aftersales.some(r=>r.orderId===o.id&&activeAfter(r)))
         add(due,0,{type:'order.autoReceive',orderId:o.id});
     }
-    if(o.fulfillment!=='maige'||!o.channelId)continue;
+    if(!provider(o.fulfillment)||!o.channelId)continue;
     if(o.kind==='recharge'&&o.status==='processing'&&!o.delivery)
       add(o.updatedAt,8,{type:'order.deliver',orderId:o.id,outcome:'success'});
     if(o.kind!=='physical')continue;
@@ -91,15 +95,4 @@ export function nextChannelEvent(s,now=Date.now()){
   return next?{delay:Math.max(0,next.at-now),action:next.action}:null;
 }
 
-export function maigeTracking(o){
-  const now=Date.now(),time=new Date(now).toISOString();
-  if(o.status==='pending_ship'&&now-Date.parse(o.updatedAt)>=30000){
-    return {carrier:'顺丰速运',tracking:'SF'+o.channelId.slice(2),updatedAt:time,
-      events:[{time,title:'顺丰速运已揽收，包裹从迈戈仓库发出'}]};
-  }
-  const previous=o.shipment;
-  if(o.status!=='shipped'||!previous||now-Date.parse(previous.updatedAt)<12000)return previous;
-  const title=['已到达收件城市分拨中心','快递员正在派送'][previous.events.length-1];
-  if(!title)return previous;
-  return {...previous,updatedAt:time,events:[...previous.events,{title,time}]};
-}
+export const maigeTracking=o=>provider('maige').tracking(o,Date.now());

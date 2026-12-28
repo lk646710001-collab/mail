@@ -3,6 +3,12 @@
 @media(max-width:700px){.catalog-filter,.catalog-dialog-body{padding:12px}.catalog-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.spu-table{min-width:800px}.catalog-dialog{max-height:88dvh}.catalog-dialog .table-scroll table{min-width:480px}.pickbar,.c-pager{padding:10px}.c-pager>div{gap:6px}.mobile-group-preview{gap:12px}}
 .product-tools,.pe-title,.pe-rate,.pe-switch label{display:flex;align-items:center;gap:10px}
 .product-tools{flex-wrap:wrap}
+.stock-name{display:flex;align-items:center;gap:9px;min-width:0}
+.stock-name .catalog-check{margin:0;flex:none}
+.pickbar button:disabled{color:var(--muted);opacity:.62}
+.catalog-panel .stock-name .product{min-width:0}
+.stock-name .product>div{min-width:88px}
+@media(max-width:900px){.stock-name .product>div{min-width:0}}
 .catalog-panel .product strong,.catalog-panel .product small{display:block;max-width:200px;overflow-wrap:anywhere;white-space:normal}
 .catalog-panel .spu-table .c-actions{min-width:88px}
 .catalog-dialog.wide:has(.pe){width:min(980px,calc(100% - 24px));max-height:92dvh}

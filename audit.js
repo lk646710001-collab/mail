@@ -1,3 +1,4 @@
+import {providerName} from './providers.js?v=4.0.0';
 // Keep only business fields. Do not persist form payloads, addresses or image data.
 const find=(rows,id)=>rows.find(row=>row.id===id);
 const rule=r=>!r?'跟随上级':r.mode==='fixed'?'加 ¥'+r.value:'上浮 '+r.value+'%';
@@ -7,7 +8,7 @@ const status={
   confirming:'待确认',failed:'下单失败',pending_ship:'待发货',shipped:'已发货',processing:'充值中',
   completed:'已完成',refunded:'已退豆',approved:'待退豆',requested:'待审核',rejected:'已拒绝',
   awaiting_return:'待寄回',returned:'已寄回',held:'已暂扣',paid:'已实扣',released:'已释放',
-  closed:'已关闭',cancelled:'已取消',deducted:'已实扣'
+  closed:'已关闭',cancelled:'已取消',deducted:'已实扣',checking:'扣豆核对中'
 };
 
 export function sampleAuditLog(now=Date.now()){
@@ -52,11 +53,23 @@ export function recordOperation(prev,next,a,result){
     if(!changes.length)return;
     const callback=['channel.refresh','after.channelApprove','after.channelReject','after.channelRefund','order.deliver'].includes(type);
     const user=['order.create','coupon.claim','order.cancel','order.receive','after.cancel','after.return','after.create'].includes(type);
-    const actor=type==='order.autoReceive'?'商城系统':user?'用户 UID '+next.uid:callback?'迈戈接口（模拟）':'商城运营（演示）';
+    const actor=type==='order.autoReceive'?'商城系统':user?'用户 UID '+next.uid:callback?providerName(route)+'接口（模拟）':'商城运营（演示）';
     next.auditLog.unshift({id:crypto.randomUUID(),createdAt:new Date().toISOString(),
       actor,category,action,target,summary,changes});
   }
   const {type}=a;
+  const route=find(next.orders,a.orderId||find(next.aftersales,a.afterId)?.orderId)?.fulfillment;
+  if(type==='provider.toggle'){
+    change('新兑换',a.enabled?'暂停':'开放',a.enabled?'开放':'暂停');
+    return log('渠道管理',a.enabled?'恢复兑换':'暂停兑换',providerName(a.providerId));
+  }
+  if(type==='product.batch'){
+    for(const productId of a.productIds){
+      const state=s=>find(s.products,productId).skus.map(k=>k.id+' '+(k.removedAt?'已移除':k.onSale?'上架':'下架')).join('、');
+      change(productId,state(prev),state(next));
+    }
+    return log(a.operation==='remove'?'商品':'上下架',{publish:'批量上架',unpublish:'批量下架',remove:'批量移除'}[a.operation],providerName(a.providerId)+' · '+result.count+' 款');
+  }
   if(type==='coupon.claim'){
     const ticket=find(next.tickets,result.id);
     change('领取券号','',ticket.id);
@@ -83,8 +96,8 @@ export function recordOperation(prev,next,a,result){
     const o=find(next.orders,result.id),previous=find(prev.orders,o.id);
     if(o.payment!==previous?.payment&&(o.couponId||o.flashIds?.length)){
       const label=o.couponId?'优惠券':'秒杀资格';
-      const action={held:'锁定',paid:'核销',released:'释放'}[o.payment]+label;
-      const changes=[{label,before:previous?.payment==='held'?'已锁定':'',after:action},
+      const action={held:'锁定',checking:'锁定',paid:'核销',released:'释放'}[o.payment]+label;
+      const changes=[{label,before:['held','checking'].includes(previous?.payment)?'已锁定':'',after:action},
         {label:'优惠豆数',before:'',after:String(o.flashDiscount+o.couponDiscount)}];
       next.auditLog.unshift({id:crypto.randomUUID(),createdAt:new Date().toISOString(),category:'营销',
         actor:type==='order.resolve'?'商城运营（演示）':'用户 UID '+o.uid,action,summary:action,
@@ -118,7 +131,7 @@ export function recordOperation(prev,next,a,result){
     const p=find(next.products,a.productId);
     change('商城商品库','已选入','已移除');
     change('移除时间','',p.removedAt);
-    return log('商品','移除迈戈商品',p.name+' · '+p.id);
+    return log('商品','移除'+providerName(p.providerId)+'商品',p.name+' · '+p.id);
   }
   if(type==='pricing.publish'||type==='settings.update'){
     const old=prev.settings,current=next.settings;
@@ -169,7 +182,9 @@ export function recordOperation(prev,next,a,result){
       const old=find(find(prev.products,p.id)?.skus||[],sk.id);
       if(!old||old.removedAt&&!sk.removedAt)change(p.name+' · '+sk.id,old?'已移除':'未选入',sk.onSale?'已上架':'已入库');
     }
-    return log('商品','迈戈选品','迈戈商品库','导入 '+changes.length+' 个规格');
+    const target=next.products.find(p=>p.skus.some(k=>a.skuIds?.includes(k.id))||a.offerId&&p.offerId===a.offerId);
+    const source=providerName(target?.providerId);
+    return log('商品',source+'选品',source+'商品库','导入 '+changes.length+' 个规格');
   }
   if(type==='channel.sync'){
     const sku=s=>s.products.flatMap(p=>p.skus).find(k=>k.id===a.skuId)||s.channelChanges[a.skuId]||{};
@@ -178,7 +193,7 @@ export function recordOperation(prev,next,a,result){
     change('免疫豆',x.price,y.price);
     change('可用库存',x.stock,y.stock);
     change('渠道状态',x.channelOnSale==null?'':x.channelOnSale?'在售':'停售',y.channelOnSale==null?'':y.channelOnSale?'在售':'停售');
-    return log('渠道同步','同步迈戈规格',a.skuId);
+    return log('渠道同步','同步渠道规格',a.skuId);
   }
   if(type==='group.save'||type==='group.delete'||type.startsWith('dictionary.')){
     const group=type.startsWith('group.'),bucket=s=>group?s.groups:s.dictionary[a.kind];
@@ -192,7 +207,7 @@ export function recordOperation(prev,next,a,result){
   }
   if(type==='channel.mode'){
     change('下一笔订单',modes[prev.channelMode],modes[next.channelMode]);
-    return log('渠道模拟','切换下单场景','迈戈');
+    return log('渠道模拟','切换下单场景','渠道订单');
   }
   if(['after.approve','after.reject','after.refund','after.channelRefund','after.channelApprove','after.channelReject','after.note'].includes(type)){
     const old=find(prev.aftersales,a.afterId),r=find(next.aftersales,a.afterId);
@@ -217,7 +232,7 @@ export function recordOperation(prev,next,a,result){
     if(old.timeline.length!==o.timeline.length)change('处理结果','',o.timeline.at(-1).title);
     const refunded=o.refunded!==old.refunded;
     const action=refunded?'充值退豆':type==='order.resolve'?'查原单 · '+status[o.status]:
-      type==='order.deliver'?'更新充值结果':type==='order.ship'?'自营发货':'迈戈物流同步';
+      type==='order.deliver'?'更新充值结果':type==='order.ship'?'自营发货':providerName(route)+'物流同步';
     log(refunded?'退款':'履约',action,o.id);
   }
 }

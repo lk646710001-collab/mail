@@ -1,6 +1,6 @@
-import { assignLabels, mapMaige, migrateDictionary } from './dictionary.js?v=3.4.0';
-import { migrateFulfillment, updateStockSummary } from './fulfillment.js?v=3.4.0';
-import { initMarketing } from './marketing-seed.js?v=3.4.0';
+import { assignLabels, mapMaige, migrateDictionary } from './dictionary.js?v=4.0.0';
+import { migrateFulfillment, updateStockSummary } from './fulfillment.js?v=4.0.0';
+import { initMarketing } from './marketing-seed.js?v=4.0.0';
 const subtypeOf = (id,kind) => id.startsWith('redpacket') ? 'redpacket' : kind === 'card' ? 'video' : kind === 'recharge' ? 'topup' : 'physical';
 const priceRule = () => ({mode:'percent',value:0});
 const classNames = {
@@ -81,7 +81,7 @@ export function buildOffers(original) {
   }
   return bases.map(p=>{
     const key=imageType(p),subtype=subtypeOf(p.productId,p.kind);
-    const spec={...p,id:p.productId,productSource:'channel',subtype,...mapMaige(p.category,subtype),brand:brandNames[key]||'迈戈精选',subcategory:classNames[key]||'其他商品',syncAt:updatedAt};
+    const spec={...p,id:p.productId,providerId:'maige',productSource:'channel',subtype,...mapMaige(p.category,subtype),brand:brandNames[key]||'迈戈精选',subcategory:classNames[key]||'其他商品',syncAt:updatedAt};
     spec.rulesText=subtype==='redpacket'?'兑换码仅用于指定演示商户抵扣，按券种使用，不可提现。领取后 90 天内有效。':
       subtype==='video'?'在所选视频平台兑换会员时长；领取后 90 天内兑换，每个兑换码仅可使用一次。':
       subtype==='topup'?'仅充入已确认的手机号；异常或部分到账由渠道核实后处理。':'';
@@ -104,6 +104,7 @@ export function skuQuote(s,p,sku) {
   const reasons=[];
   if(p.removedAt||sku.removedAt)reasons.push('已从商城移除');
   if(p.productSource!=='platform'){
+    if(s.providers?.find(row=>row.id===p.providerId)?.enabled===false)reasons.push('暂停兑换');
     if(p.productSource==='channel' && (!p.channelSpuId||!sku.channelSkuId))reasons.push('渠道编码未匹配');
     if(!sku.channelOnSale) reasons.push('渠道已停售');
     if(!(sku.basePrice>0)) reasons.push('渠道基价无效');
@@ -161,6 +162,7 @@ function migrateProductCodes(s,pool){
 export function updateSummaries(s) {
   updateStockSummary(s);
   for(const p of s.products) {
+    p.providerId??=p.productSource==='platform'?'platform':'maige';
     if(p.productSource)assignPlatformCodes(s,p);
     for(const sk of p.skus) {
       if(sk.poolId) sk.stock=s.stockPools[sk.poolId];

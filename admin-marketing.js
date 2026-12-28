@@ -1,6 +1,6 @@
-import { esc, icon } from './shared.js?v=3.4.0';
-import { readImage } from './admin-product.js?v=3.4.0';
-import { flashStatus, batchStatus, ticketStatus } from './marketing.js?v=3.4.0';
+import { esc, icon } from './shared.js?v=4.0.0';
+import { readImage } from './admin-product.js?v=4.0.0';
+import { flashStatus, batchStatus, ticketStatus } from './marketing.js?v=4.0.0';
 
 const e=value=>esc(String(value??''));
 const n=value=>Number(value||0).toLocaleString('zh-CN');
@@ -33,7 +33,7 @@ function table(titles,rows){
     <tbody>${rows.map(cells=>'<tr>'+cells.map((cell,i)=>`<td data-col="${titles[i]}">${cell}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`;
 }
 function flashStats(state,a){
-  const orders=state.orders.filter(o=>!['held','released'].includes(o.payment)&&o.items.some(line=>line.flashId===a.id));
+  const orders=state.orders.filter(o=>o.payment==='paid'&&o.items.some(line=>line.flashId===a.id));
   const lines=orders.flatMap(o=>o.items.filter(line=>line.flashId===a.id));
   const used=state.participations.filter(p=>p.flashId===a.id&&p.status!=='released').flatMap(p=>p.items);
   const entries=a.items.map(row=>{

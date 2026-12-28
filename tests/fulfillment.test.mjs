@@ -60,7 +60,7 @@ test('自营手工发货，迈戈自动同步，物流刷新不干扰商品编�
   run('order.ship',{orderId,carrier:'测试物流',tracking:'TEST123'});
   const get=()=>s.orders.find(o=>o.id===orderId);
   assert.equal(get().shipment.tracking,'TEST123');
-  assert.throws(()=>run('channel.refresh',{orderId}),/没有迈戈物流/);
+  assert.throws(()=>run('channel.refresh',{orderId}),/没有渠道物流/);
   run('order.receive',{orderId});
   assert.equal(get().shipment.events.length,2);
   const mid=s.orders.find(o=>o.fulfillment==='maige'&&o.status==='pending_ship').id;
